@@ -29,14 +29,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Check the offline brain download link
+      - name: Check the model download links
         continue-on-error: true
         run: |
-          curl -sIL -o /dev/null -w "brain model: HTTP %{http_code}, %{size_download} bytes, final %{url_effective}\n" \
+          curl -sIL -o /dev/null -w "brain model: HTTP %{http_code}, final %{url_effective}\n" \
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
-          curl -s "https://huggingface.co/api/models/litert-community/gemma-4-E2B-it-litert-lm" \
-            | python3 -c "import sys,json; d=json.load(sys.stdin); print('gated:', d.get('gated')); [print(' file:', s['rfilename']) for s in d.get('siblings',[])]" || true
-          curl -s "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litertlm/litertlm-android/maven-metadata.xml" | grep -E "<(latest|release)>" || true
+          curl -sIL -o /dev/null -w "wake model: HTTP %{http_code}, final %{url_effective}\n" \
+            "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip"
 
       - name: Core tests
         run: ./gradlew --no-daemon :core:test
@@ -64,9 +63,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk assistant-latest.apk
+          cp app/build/outputs/apk/debug/app-debug.apk vyom-latest.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest assistant-latest.apk \
+          gh release create latest vyom-latest.apk \
             --prerelease \
             --title "Latest build (${GITHUB_SHA::7})" \
-            --notes "Built automatically from the latest code. Open this page on the phone and tap assistant-latest.apk to install."
+            --notes "Built automatically from the latest code. Open this page on the phone and tap vyom-latest.apk to install."

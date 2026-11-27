@@ -63,6 +63,9 @@ object Replies {
 
     fun featureSwitched(lang: Lang, title: String, on: Boolean) =
         pick(lang, "$title ${if (on) "on" else "off"}.", "$title ${if (on) "चालू" else "बंद"} कर दिया।")
+    fun comingSoon(lang: Lang, title: String) =
+        pick(lang, "$title is coming soon. It isn't ready yet.", "$title जल्द आ रहा है, अभी तैयार नहीं है।")
+
     fun featureOff(lang: Lang, title: String) =
         pick(lang, "$title is switched off in settings.", "$title सेटिंग में बंद है।")
     fun numberOverlayLater(lang: Lang) = pick(lang, "The number overlay arrives in the next update.", "नंबर वाला फ़ीचर अगले अपडेट में आएगा।")
@@ -132,6 +135,71 @@ object Replies {
         quiet -> pick(lang, "Okay, I'll work quietly.", "ठीक है, अब चुपचाप काम करूँगी।")
         else -> pick(lang, "Okay, I'll tell you each step.", "ठीक है, अब हर कदम बोलकर बताऊँगी।")
     }
+
+    // ---- Wake word ----
+
+    fun wakeHello(lang: Lang) = pick(lang, "Yes?", "हाँ, बोलिए?")
+
+    // ---- SOS ----
+
+    fun sosSending(lang: Lang) = pick(lang, "Sending SOS to your trusted contacts now.", "आपके भरोसेमंद लोगों को अभी SOS भेज रही हूँ।")
+    fun sosSent(lang: Lang, count: Int) = pick(
+        lang,
+        "SOS sent to $count contact${if (count > 1) "s" else ""} with your location. I'll keep sending updates. Say \"I am safe\" to stop.",
+        "$count लोगों को आपकी लोकेशन के साथ SOS भेज दिया। मैं अपडेट भेजती रहूँगी। रोकने के लिए बोलिए, मैं सेफ़ हूँ।",
+    )
+    fun sosNoContacts(lang: Lang) = pick(
+        lang,
+        "No trusted contacts are set. Add them in Vyom's Settings under Emergency SOS.",
+        "कोई भरोसेमंद नंबर सेट नहीं है। Vyom की सेटिंग में इमरजेंसी SOS में नंबर जोड़िए।",
+    )
+    fun sosNeedPermission(lang: Lang) =
+        pick(lang, "I need SMS and location permission for SOS. Please allow them in the app.", "SOS के लिए SMS और लोकेशन की परमिशन चाहिए। ऐप में अनुमति दीजिए।")
+    fun sosStopped(lang: Lang) = pick(lang, "Glad you're safe. I've told your contacts.", "अच्छा हुआ आप सेफ़ हैं। आपके लोगों को बता दिया।")
+    fun sosNotRunning(lang: Lang) = pick(lang, "No SOS is running.", "कोई SOS नहीं चल रहा।")
+
+    // ---- Memory ----
+
+    fun remembered(lang: Lang) = pick(lang, "Got it, I'll remember that.", "ठीक है, याद रख लिया।")
+    fun nothingRemembered(lang: Lang) = pick(lang, "You haven't asked me to remember anything yet.", "अभी तक आपने मुझे कुछ याद रखने को नहीं कहा।")
+    fun recallIntro(lang: Lang) = pick(lang, "Here's what I remember:", "मुझे ये याद है:")
+    fun forgotten(lang: Lang) = pick(lang, "Done, I've forgotten that.", "ठीक है, भूल गई।")
+    fun forgotAll(lang: Lang) = pick(lang, "I've forgotten everything you told me.", "आपने जो भी बताया था, सब भूल गई।")
+    fun notInMemory(lang: Lang) = pick(lang, "I don't remember anything like that.", "ऐसा कुछ मुझे याद नहीं है।")
+
+    // ---- Screen curtain and camera ----
+
+    fun curtain(lang: Lang, on: Boolean) = when {
+        on -> pick(lang, "Screen curtain on. Nobody can see your screen.", "पर्दा लगा दिया। अब कोई आपकी स्क्रीन नहीं देख सकता।")
+        else -> pick(lang, "Screen curtain off.", "पर्दा हटा दिया।")
+    }
+    fun openingCamera(lang: Lang) = pick(lang, "Opening the camera. Point it at the text.", "कैमरा खोल रही हूँ। जिस पर लिखा है, उसकी तरफ़ फ़ोन कीजिए।")
+    fun lookingAround(lang: Lang) = pick(lang, "Let me look. Hold the phone up in front of you.", "देखती हूँ। फ़ोन अपने सामने पकड़िए।")
+    fun cameraTip(lang: Lang) = pick(
+        lang,
+        "Hold the phone about a foot away, steady, with good light. Tap anywhere on the screen to try again.",
+        "फ़ोन को लगभग एक फ़ुट दूर, स्थिर और रोशनी में रखिए। दोबारा करने के लिए स्क्रीन पर कहीं भी टैप कीजिए।",
+    )
+    fun noTextFound(lang: Lang) = pick(lang, "I couldn't find any text.", "मुझे कोई लिखा हुआ नहीं मिला।")
+    fun needCamera(lang: Lang) = pick(lang, "I need camera permission for this.", "इसके लिए कैमरे की परमिशन चाहिए।")
+    fun scenePrompt(lang: Lang) = pick(
+        lang,
+        "Describe what is in front of me.",
+        "मेरे सामने क्या है? हिंदी में बताइए।",
+    )
+    fun needBrainForScene(lang: Lang) =
+        pick(lang, "To describe what's around you, please download my brain first.", "आसपास बताने के लिए पहले मेरा दिमाग डाउनलोड कीजिए।")
+
+    // ---- Care ----
+
+    /** Said whenever someone sounds like they might hurt themselves, even without the brain. */
+    fun crisisSupport(lang: Lang) = pick(
+        lang,
+        "I'm really glad you told me, and I'm here with you. You don't have to face this alone. " +
+            "You can talk to Tele-MANAS anytime for free on 14416. Would you like me to call someone you trust?",
+        "मुझे बताने के लिए शुक्रिया, मैं आपके साथ हूँ। आपको ये अकेले नहीं झेलना है। " +
+            "आप कभी भी Tele-MANAS पर 14416 नंबर पर मुफ़्त बात कर सकते हैं। क्या मैं आपके किसी अपने को कॉल करूँ?",
+    )
 
     fun clockEn(hour: Int, minute: Int): String {
         val h12 = if (hour % 12 == 0) 12 else hour % 12

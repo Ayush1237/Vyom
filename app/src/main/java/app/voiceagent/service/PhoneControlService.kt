@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import app.voiceagent.core.FeatureFlag
 import app.voiceagent.core.GlobalAction
 import app.voiceagent.core.ScrollDirection
+import app.voiceagent.overlay.CurtainOverlay
 import app.voiceagent.overlay.NumberOverlay
 import app.voiceagent.overlay.TaskOverlay
 import app.voiceagent.settings.SettingsRepository
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -34,6 +36,7 @@ class PhoneControlService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var taskOverlay: TaskOverlay
     private lateinit var numberOverlay: NumberOverlay
+    private lateinit var curtainOverlay: CurtainOverlay
     private var numbered: List<AccessibilityNodeInfo> = emptyList()
 
     @Volatile
@@ -44,9 +47,21 @@ class PhoneControlService : AccessibilityService() {
         super.onServiceConnected()
         taskOverlay = TaskOverlay(this)
         numberOverlay = NumberOverlay(this)
+        curtainOverlay = CurtainOverlay(this)
         instance = this
+        val settings = SettingsRepository(this)
         scope.launch {
-            SettingsRepository(this@PhoneControlService).flags.collect { flags ->
+            // After a restart the system reconnects this service first: bring Vyom back too.
+            if (settings.flags.first()[FeatureFlag.MASTER] == true && AssistantService.instance == null) {
+                try {
+                    startForegroundService(Intent(this@PhoneControlService, AssistantService::class.java))
+                } catch (e: Exception) {
+                    // Android may refuse in the background; opening the app starts it again.
+                }
+            }
+        }
+        scope.launch {
+            settings.flags.collect { flags ->
                 volumeTrigger = flags[FeatureFlag.MASTER] == true && flags[FeatureFlag.VOLUME_KEY_TRIGGER] == true
             }
         }
@@ -61,6 +76,7 @@ class PhoneControlService : AccessibilityService() {
         instance = null
         if (::taskOverlay.isInitialized) taskOverlay.hide()
         if (::numberOverlay.isInitialized) numberOverlay.hide()
+        if (::curtainOverlay.isInitialized) curtainOverlay.hide()
         scope.cancel()
         super.onDestroy()
     }
@@ -188,6 +204,12 @@ class PhoneControlService : AccessibilityService() {
     }
 
     // ---- Task overlay ----
+
+    /** Screen curtain on or off. */
+    fun curtain(on: Boolean): Boolean = if (on) curtainOverlay.show() else {
+        curtainOverlay.hide()
+        true
+    }
 
     fun showTask(text: String, animated: Boolean) = taskOverlay.show(text, animated)
 

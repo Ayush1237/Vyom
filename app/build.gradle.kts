@@ -15,8 +15,8 @@ android {
         applicationId = "app.voiceagent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
 
         // The phone (and nearly every modern Android phone) is 64-bit ARM; this keeps the app small.
         ndk { abiFilters += "arm64-v8a" }
@@ -69,4 +69,16 @@ dependencies {
 
     // Offline brain: Google's on-device LLM runtime
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
+
+    // Always-on offline wake word ("Hey Vyom")
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+
+    // Camera reading (offline text recognition, English and Hindi)
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
 }

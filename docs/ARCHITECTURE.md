@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-Trigger (wake word / volume key)            ← M1
+Trigger ("Hey Vyom" wake word / volume key / orb / tile)   ← M1, M1b
    ↓
 Chunked speech recognition                  ← M1
    ↓   (partial text every fraction of a second)
@@ -25,12 +25,20 @@ CommandRouter    → known command?  ──yes──► CommandExecutor → Andr
 | app/audio | `app.voiceagent.audio` | `Listener`: on-device chunked speech recognition, early finish | M1 |
 | app/voice | `app.voiceagent.voice` | `VoiceLoop`: listen → predict → act → reply → follow-up | M1 |
 | app/status | `app.voiceagent.status` | Live state, transcript and reply for the screen | M1 |
-| wake word | planned | sherpa-onnx keyword spotter with her name | M1b |
-| brain | planned | Offline LLM (llama.cpp / LiteRT-LM), privacy firewall, memory | M3–M4 |
-| vision | planned | Text reading, scene description, currency, photo search | M3, M6 |
-| safety | planned | SOS, voice unlock, watch alert, home vs public | M5 |
-| updates | planned | Signed model, language and app-fix packs | M3 |
+| app/wake | `app.voiceagent.wake` | Always-on offline wake word (Vosk small Hindi model) + `WakeMatcher` phonetic matching; pauses while a command is being heard | M1b |
+| app/brain | `app.voiceagent.brain` | Offline LLM (LiteRT-LM, Gemma 4 E2B): answers, task planner, persona + memories, photo description | M3–M4 |
+| app/camera | `app.voiceagent.camera` | CameraX + ML Kit text reading (English, Hindi); scene description via the brain | M3 |
+| app/safety | `app.voiceagent.safety` | Emergency SOS: SMS with location and battery, call, repeat updates | M5 |
+| app/memory | `app.voiceagent.memory` | Companion memory (on the phone only) | M4 |
+| app/settings | `app.voiceagent.settings` | Owner passkey (salted hash) for wake words and SOS settings | M5 |
+| updates | planned | Signed model, language and app-fix packs | M6 |
 
 ## Speed rule
 
 Known commands must go from end of speech to action in under 0.5 s. Only open questions use the LLM.
+
+## Microphone sharing
+
+Only one listener uses the microphone at a time. The wake word listener runs while Vyom is idle; the
+moment she is triggered it lets go, the command recognizer listens, and the wake word listener resumes
+when she is idle again.

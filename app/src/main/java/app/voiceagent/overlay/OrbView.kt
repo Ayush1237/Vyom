@@ -62,7 +62,7 @@ class OrbView(context: Context) : View(context) {
         for (i in 0 until 3) {
             val p = ((phase + i / 3f) % 1f)
             ring.strokeWidth = maxR * 0.05f
-            ring.color = Color.argb(((1f - p) * 140).toInt(), 140, 120, 255)
+            ring.color = Color.argb(((1f - p) * 140).toInt(), 167, 139, 250)
             canvas.drawCircle(cx, cy, maxR * (0.45f + 0.55f * p), ring)
         }
 
@@ -70,7 +70,7 @@ class OrbView(context: Context) : View(context) {
         val glowR = maxR * (0.55f + 0.08f * breathe)
         glow.shader = RadialGradient(
             cx, cy, glowR,
-            intArrayOf(Color.argb(200, 120, 200, 255), Color.argb(0, 120, 90, 255)),
+            intArrayOf(Color.argb(200, 196, 181, 253), Color.argb(0, 124, 58, 237)),
             null, Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(cx, cy, glowR, glow)
@@ -79,7 +79,7 @@ class OrbView(context: Context) : View(context) {
         val coreR = maxR * (0.3f + 0.05f * breathe)
         core.shader = RadialGradient(
             cx - coreR * 0.3f, cy - coreR * 0.3f, coreR * 1.4f,
-            intArrayOf(Color.rgb(230, 245, 255), Color.rgb(110, 140, 255), Color.rgb(170, 80, 240)),
+            intArrayOf(Color.rgb(248, 244, 255), Color.rgb(167, 139, 250), Color.rgb(109, 40, 217)),
             floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(cx, cy, coreR, core)

@@ -2,6 +2,33 @@
 
 Newest first.
 
+## 0.4.0 – 2026-11-27
+
+- **Her name is Vyom.** New app name, logo and launcher icon, and a new violet interface: glowing
+  gradient background, rounded cards, smooth tab changes, quick actions on Home, and a setup list
+  with progress.
+- **"Hey Vyom" wake word:** hands-free and offline, works with the screen off and from across a quiet
+  room. A small listening model (42 MB) is downloaded once from the Brain & voice tab.
+- **Your own wake words:** add any phrase ("suno babu", "suno beta", "suno Vyom"…) in the new Wake & SOS
+  tab. Changing them needs the **owner passkey**.
+- **Emergency SOS:** "Help Vyom" / "Bachao Vyom" (or your own secret code words, which work silently)
+  texts your location and battery to trusted people, calls the first one and sends updates every
+  5 minutes for 30 minutes. "I am safe" stops it and tells everyone.
+- **Camera reading:** "ye padho" / "read this" reads printed English and Hindi text aloud, offline.
+  The picture is taken by itself, no button needed.
+- **Describe surroundings:** "mere saamne kya hai" describes the scene using the offline brain.
+- **Companion memory:** "yaad rakho ki…", "kya yaad hai", "…wali baat bhool jao", "sab bhool jao".
+  Memories show in the Wake & SOS tab and can be deleted there.
+- **Personality and care:** the brain now talks as Vyom, warm and caring; if someone sounds in crisis she
+  always answers with care and the Tele-MANAS helpline (14416).
+- **Screen curtain:** "parda lagao" / "parda hatao" blacks out the screen for privacy.
+- Vyom restarts by herself after the phone restarts once phone control reconnects.
+- Setup list: battery exemption ("Keep Vyom running"), wake word, owner passkey, SOS permissions and
+  trusted people.
+- Features not built yet are now greyed out as "coming soon" instead of switches that did nothing;
+  unused switches were removed.
+- The APK is now called `vyom-latest.apk`.
+
 ## 0.3.1 – 2026-11-27
 
 - Fixed: the setup list kept showing "Offline brain" after the download finished.

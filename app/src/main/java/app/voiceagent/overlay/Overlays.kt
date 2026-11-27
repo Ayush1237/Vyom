@@ -42,7 +42,8 @@ class TaskOverlay(private val context: Context) {
                 setPadding(dp(10), dp(8), dp(18), dp(8))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(32).toFloat()
-                    setColor(Color.argb(225, 18, 16, 40))
+                    setColor(Color.argb(232, 22, 12, 46))
+                    setStroke(dp(1), Color.argb(140, 139, 92, 246))
                 }
                 addView(orbView, LinearLayout.LayoutParams(dp(52), dp(52)))
                 addView(textView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -152,4 +153,52 @@ class NumberOverlay(private val context: Context) {
     }
 
     private fun dp(value: Float): Float = value * context.resources.displayMetrics.density
+}
+
+/**
+ * Screen curtain: blacks out the whole screen so people nearby cannot read it, while touches,
+ * gestures and screen readers keep working underneath (it never takes touches).
+ */
+class CurtainOverlay(private val context: Context) {
+    private val windows = context.getSystemService(WindowManager::class.java)
+    private var view: View? = null
+
+    val isShowing: Boolean get() = view != null
+
+    fun show(): Boolean {
+        if (view != null) return true
+        val black = View(context).apply {
+            setBackgroundColor(Color.BLACK)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.OPAQUE,
+        ).apply {
+            screenBrightness = 0.01f
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        return try {
+            windows.addView(black, params)
+            view = black
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun hide() {
+        view?.let {
+            try {
+                windows.removeView(it)
+            } catch (e: Exception) {
+                // Already gone.
+            }
+        }
+        view = null
+    }
 }

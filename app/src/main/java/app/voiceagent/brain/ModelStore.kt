@@ -72,7 +72,7 @@ class ModelStore(context: Context) {
         cancel()
         file.delete()
         val request = DownloadManager.Request(Uri.parse(MODEL.url))
-            .setTitle("Assistant offline brain")
+            .setTitle("Vyom offline brain")
             .setDescription("${MODEL.name}, about ${MODEL.sizeGb} GB")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(appContext, DIR, MODEL.fileName)

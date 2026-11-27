@@ -35,6 +35,15 @@ sealed interface Command {
     data object TimeNow : Command
     data class ToggleFeature(val flag: FeatureFlag, val on: Boolean) : Command
 
+    /** Emergency: [start] = send SOS to trusted contacts, false = "I'm safe". */
+    data class Sos(val start: Boolean) : Command
+    data class Remember(val fact: String) : Command
+    data object Recall : Command
+    data class Forget(val fact: String?) : Command
+    data class ScreenCurtain(val on: Boolean) : Command
+    data object CameraRead : Command
+    data object DescribeScene : Command
+
     /** Several steps done one after another, e.g. open WhatsApp, open a chat, send a file. */
     data class Task(val steps: List<Command>) : Command
     data class AskBrain(val text: String) : Command

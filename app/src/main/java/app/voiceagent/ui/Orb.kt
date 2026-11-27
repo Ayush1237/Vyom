@@ -51,33 +51,35 @@ fun Orb(state: VoiceState, animated: Boolean, onTap: () -> Unit, size: Dp = 220.
 
     val inner by animateColorAsState(
         when (state) {
-            VoiceState.OFF -> Color(0xFF55586A)
-            VoiceState.LISTENING -> Color(0xFF3FE0FF)
-            VoiceState.THINKING -> Color(0xFFB36BFF)
-            VoiceState.WORKING -> Color(0xFF5B8CFF)
-            VoiceState.SPEAKING -> Color(0xFFFF6FB5)
-            VoiceState.IDLE -> Color(0xFF7A8CFF)
+            VoiceState.OFF -> Color(0xFF6B6385)
+            VoiceState.LISTENING -> Color(0xFFD8B4FE)
+            VoiceState.THINKING -> Color(0xFF818CF8)
+            VoiceState.WORKING -> Color(0xFFA78BFA)
+            VoiceState.SPEAKING -> Color(0xFFF0ABFC)
+            VoiceState.IDLE -> Color(0xFFB79CFF)
         },
+        animationSpec = tween(450),
         label = "inner",
     )
     val outer by animateColorAsState(
         when (state) {
-            VoiceState.OFF -> Color(0xFF2A2C38)
-            VoiceState.LISTENING -> Color(0xFF1F6BFF)
-            VoiceState.THINKING -> Color(0xFF5A2BD8)
-            VoiceState.WORKING -> Color(0xFF7B3FE4)
-            VoiceState.SPEAKING -> Color(0xFF8A3FFF)
-            VoiceState.IDLE -> Color(0xFF4B2BB8)
+            VoiceState.OFF -> Color(0xFF2A2438)
+            VoiceState.LISTENING -> Color(0xFF7C3AED)
+            VoiceState.THINKING -> Color(0xFF4338CA)
+            VoiceState.WORKING -> Color(0xFF6D28D9)
+            VoiceState.SPEAKING -> Color(0xFFA21CAF)
+            VoiceState.IDLE -> Color(0xFF5B21B6)
         },
+        animationSpec = tween(450),
         label = "outer",
     )
     val description = when (state) {
-        VoiceState.OFF -> "Assistant is off"
+        VoiceState.OFF -> "Vyom is off"
         VoiceState.LISTENING -> "Listening. Tap to start again"
         VoiceState.THINKING -> "Thinking. Tap to interrupt"
         VoiceState.WORKING -> "Working. Tap to stop"
         VoiceState.SPEAKING -> "Speaking. Tap to interrupt"
-        VoiceState.IDLE -> "Tap to talk"
+        VoiceState.IDLE -> "Tap to talk to Vyom"
     }
 
     Canvas(

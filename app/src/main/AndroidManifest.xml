@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Hearing "Hey Vyom" with the screen off -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Phone actions -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -15,12 +18,24 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Reading text and describing surroundings with the camera (offline) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Emergency SOS: text your location to trusted people (SMS works without internet) -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
     <!-- Finding files to send ("send xyz.pdf to Ayush"); granted by the user in Settings -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
-    <!-- Only for downloading the offline brain; personal data never goes online -->
+    <!-- Only for downloading the offline brain and wake word; personal data never goes online -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
@@ -39,6 +54,8 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -59,6 +76,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".camera.CameraActivity"
+            android:exported="false"
+            android:label="Vyom camera"
+            android:taskAffinity=""
+            android:excludeFromRecents="true" />
 
         <service
             android:name=".service.AssistantService"
@@ -91,8 +115,8 @@
         <service
             android:name=".service.TalkTileService"
             android:exported="true"
-            android:icon="@android:drawable/ic_btn_speak_now"
-            android:label="Talk"
+            android:icon="@drawable/ic_vyom_small"
+            android:label="Vyom"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

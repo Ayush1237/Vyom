@@ -1,45 +1,57 @@
 package app.voiceagent
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.voiceagent.action.CommandExecutor
 import app.voiceagent.brain.ModelState
 import app.voiceagent.brain.ModelStore
+import app.voiceagent.core.CommandRouter
 import app.voiceagent.core.FeatureFlag
+import app.voiceagent.core.WakeMatcher
+import app.voiceagent.memory.MemoryStore
 import app.voiceagent.output.Feedback
 import app.voiceagent.service.AssistantService
 import app.voiceagent.service.NotificationReader
 import app.voiceagent.service.PhoneControlService
+import app.voiceagent.settings.OwnerLock
 import app.voiceagent.settings.SettingsRepository
+import app.voiceagent.settings.TrustedContact
 import app.voiceagent.status.VoiceStatus
 import app.voiceagent.ui.AppRoot
 import app.voiceagent.ui.SetupItem
+import app.voiceagent.ui.TAB_BRAIN
+import app.voiceagent.ui.TAB_SAFETY
 import app.voiceagent.ui.UiActions
 import app.voiceagent.ui.UiState
 import app.voiceagent.ui.VoiceChoice
+import app.voiceagent.ui.VyomTheme
+import app.voiceagent.wake.WakeModelState
+import app.voiceagent.wake.WakeModelStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), UiActions {
@@ -47,9 +59,14 @@ class MainActivity : ComponentActivity(), UiActions {
     private lateinit var feedback: Feedback
     private lateinit var executor: CommandExecutor
     private lateinit var models: ModelStore
+    private lateinit var wakeModels: WakeModelStore
+    private lateinit var owner: OwnerLock
+    private lateinit var memory: MemoryStore
 
     /** Bumped on resume so the setup checklist re-checks permissions. */
     private var resumeTick by mutableIntStateOf(0)
+    private var passkeySet by mutableStateOf(false)
+    private var unlocked by mutableStateOf(false)
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -62,12 +79,22 @@ class MainActivity : ComponentActivity(), UiActions {
             resumeTick++
         }
 
+    private val contactPicker =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            result.data?.data?.let { addTrustedContact(it) }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         settings = SettingsRepository(applicationContext)
         feedback = Feedback.get(applicationContext)
         executor = CommandExecutor(applicationContext, feedback, settings)
         models = ModelStore(applicationContext)
+        wakeModels = WakeModelStore(applicationContext)
+        owner = OwnerLock(applicationContext)
+        memory = MemoryStore.get(applicationContext)
+        passkeySet = owner.isSet()
         lifecycleScope.launch {
             settings.voiceName.combine(settings.hindiVoiceName) { en, hi -> en to hi }
                 .collect { (en, hi) -> feedback.useVoices(en, hi) }
@@ -78,16 +105,21 @@ class MainActivity : ComponentActivity(), UiActions {
         }
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF9DB2FF), secondary = Color(0xFFC6A8FF))) {
+            VyomTheme {
                 val flags by settings.flags.collectAsStateWithLifecycle(initialValue = emptyMap())
                 val englishVoice by settings.voiceName.collectAsStateWithLifecycle(initialValue = null)
                 val hindiVoice by settings.hindiVoiceName.collectAsStateWithLifecycle(initialValue = null)
+                val wakePhrases by settings.wakePhrases.collectAsStateWithLifecycle(initialValue = WakeMatcher.DEFAULT_WAKE)
+                val sosPhrases by settings.sosPhrases.collectAsStateWithLifecycle(initialValue = WakeMatcher.DEFAULT_SOS)
+                val sosContacts by settings.sosContacts.collectAsStateWithLifecycle(initialValue = emptyList())
+                val memories by memory.facts.collectAsStateWithLifecycle()
                 val state by VoiceStatus.state.collectAsStateWithLifecycle()
                 val heard by VoiceStatus.heard.collectAsStateWithLifecycle()
                 val reply by VoiceStatus.reply.collectAsStateWithLifecycle()
                 val step by VoiceStatus.step.collectAsStateWithLifecycle()
                 var voices by remember { mutableStateOf(emptyList<VoiceChoice>()) }
                 var brain by remember { mutableStateOf<ModelState>(ModelState.Missing) }
+                var wake by remember { mutableStateOf<WakeModelState>(WakeModelState.Missing) }
 
                 // Text-to-speech starts up in the background; wait for its voice list.
                 LaunchedEffect(Unit) {
@@ -103,17 +135,24 @@ class MainActivity : ComponentActivity(), UiActions {
                         delay(500)
                     }
                 }
-                // Brain download progress.
+                // Download progress of the brain and the wake word listener.
                 LaunchedEffect(Unit) {
                     while (true) {
                         brain = models.state()
-                        delay(if (brain is ModelState.Downloading) 1000 else 3000)
+                        val before = wake
+                        wake = wakeModels.state()
+                        if (wake == WakeModelState.Ready && before != WakeModelState.Ready) AssistantService.instance?.refreshWake()
+                        val busy = brain is ModelState.Downloading || wake is WakeModelState.Downloading
+                        delay(if (busy) 1000 else 3000)
                     }
                 }
 
                 val tick = resumeTick
                 val brainReady = brain == ModelState.Ready
-                val setup = remember(tick, flags, brainReady, voices.size) { setupItems(brainReady) }
+                val wakeReady = wake == WakeModelState.Ready
+                val setup = remember(tick, flags, brainReady, wakeReady, voices.size, sosContacts.size, passkeySet) {
+                    setupItems(flags, brainReady, wakeReady, sosContacts.isNotEmpty())
+                }
                 AppRoot(
                     ui = UiState(
                         flags = flags,
@@ -128,6 +167,13 @@ class MainActivity : ComponentActivity(), UiActions {
                         voices = voices,
                         englishVoice = englishVoice,
                         hindiVoice = hindiVoice,
+                        wakeModel = wake,
+                        wakePhrases = wakePhrases,
+                        sosPhrases = sosPhrases,
+                        sosContacts = sosContacts,
+                        memories = memories,
+                        passkeySet = passkeySet,
+                        unlocked = unlocked,
                     ),
                     actions = this,
                 )
@@ -140,43 +186,75 @@ class MainActivity : ComponentActivity(), UiActions {
         resumeTick++
     }
 
-    private fun setupItems(brainReady: Boolean): List<SetupItem> = listOf(
-        SetupItem(
-            "Microphone and contacts",
-            "To hear you and find people to call or message",
-            hasPermission(Manifest.permission.RECORD_AUDIO) && hasPermission(Manifest.permission.READ_CONTACTS),
-        ) { askPermissions() },
-        SetupItem(
-            "Phone control",
-            "Settings › Accessibility › Assistant. If it is greyed out: App info › ⋮ › Allow restricted settings",
-            PhoneControlService.instance != null,
-        ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-        SetupItem(
-            "Notification access",
-            "To read your notifications aloud",
-            NotificationReader.isEnabled(this),
-        ) { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-        SetupItem(
-            "All files access",
-            "To find and send files like xyz.pdf",
-            Environment.isExternalStorageManager(),
-        ) { open(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) },
-        SetupItem(
-            "Hindi voice",
-            "So she can speak Hindi. Install \"Hindi (India)\" in text-to-speech settings",
-            feedback.hasHindiVoice(),
-        ) { open(Intent("com.android.settings.TTS_SETTINGS")) },
-        SetupItem(
-            "Offline brain",
-            "Download it in the Brain tab (about ${ModelStore.MODEL.sizeGb} GB)",
-            brainReady,
-            goToBrain = true,
-        ),
-    )
+    override fun onStop() {
+        // Owner changes need the passkey again after leaving the app.
+        unlocked = false
+        super.onStop()
+    }
+
+    private fun setupItems(
+        flags: Map<FeatureFlag, Boolean>,
+        brainReady: Boolean,
+        wakeReady: Boolean,
+        hasTrustedPeople: Boolean,
+    ): List<SetupItem> = buildList {
+        add(
+            SetupItem(
+                "Microphone, contacts and camera",
+                "To hear you, find people to call or message, and read text with the camera",
+                BASIC_PERMISSIONS.all { hasPermission(it) },
+            ) { askPermissions() },
+        )
+        add(
+            SetupItem(
+                "Phone control",
+                "Settings › Accessibility › Vyom. If it is greyed out: App info › ⋮ › Allow restricted settings",
+                PhoneControlService.instance != null,
+            ) { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        )
+        add(
+            SetupItem(
+                "Keep Vyom running",
+                "Lets her hear you with the screen off. On iQOO also allow Vyom in Battery › Background power consumption",
+                getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+            ) { askBatteryExemption() },
+        )
+        if (flags[FeatureFlag.WAKE_WORD] != false) {
+            add(SetupItem("Wake word \"Hey Vyom\"", "Download the small offline listener (42 MB)", wakeReady, tab = TAB_BRAIN))
+        }
+        add(SetupItem("Offline brain", "Answers questions and describes photos (about ${ModelStore.MODEL.sizeGb} GB)", brainReady, tab = TAB_BRAIN))
+        add(
+            SetupItem(
+                "Hindi voice",
+                "So she can speak Hindi. Install \"Hindi (India)\" in text-to-speech settings",
+                feedback.hasHindiVoice(),
+            ) { open(Intent("com.android.settings.TTS_SETTINGS")) },
+        )
+        add(SetupItem("Notification access", "To read your notifications aloud", NotificationReader.isEnabled(this@MainActivity)) {
+            open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
+        add(
+            SetupItem(
+                "All files access",
+                "To find and send files like xyz.pdf",
+                Environment.isExternalStorageManager(),
+            ) { open(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) },
+        )
+        add(SetupItem("Owner passkey", "Protects your wake words and SOS settings", passkeySet, tab = TAB_SAFETY))
+        if (flags[FeatureFlag.SOS] != false) {
+            add(
+                SetupItem("SOS permissions", "To text your location in an emergency", SOS_PERMISSIONS.all { hasPermission(it) }) {
+                    permissionLauncher.launch(SOS_PERMISSIONS.toTypedArray())
+                },
+            )
+            add(SetupItem("Trusted people for SOS", "Who should get your emergency message", hasTrustedPeople, tab = TAB_SAFETY))
+        }
+    }
 
     // ---------------------------------------------------------------- UiActions
 
     override fun toggle(flag: FeatureFlag, on: Boolean) {
+        if (flag.comingSoon) return
         lifecycleScope.launch {
             settings.set(flag, on)
             if (flag == FeatureFlag.MASTER) {
@@ -187,7 +265,7 @@ class MainActivity : ComponentActivity(), UiActions {
 
     override fun talk() {
         val service = AssistantService.instance
-        if (service != null) service.listenNow() else feedback.say("Turn the Assistant switch on first.")
+        if (service != null) service.listenNow() else feedback.say("Turn Vyom on first.")
     }
 
     override fun run(command: String) {
@@ -210,17 +288,120 @@ class MainActivity : ComponentActivity(), UiActions {
         }
     }
 
+    override fun downloadWakeModel() = wakeModels.download()
+
+    override fun createPasskey(passkey: String, again: String): String? = when {
+        passkey.length < OwnerLock.MIN_LENGTH -> "Use at least ${OwnerLock.MIN_LENGTH} characters."
+        passkey != again -> "The two passkeys don't match."
+        !owner.create(passkey) -> "A passkey already exists."
+        else -> {
+            passkeySet = true
+            unlocked = true
+            null
+        }
+    }
+
+    override fun unlock(passkey: String): String? =
+        if (owner.verify(passkey)) {
+            unlocked = true
+            null
+        } else {
+            "Wrong passkey."
+        }
+
+    override fun lock() {
+        unlocked = false
+    }
+
+    override fun addWakePhrase(phrase: String): String? {
+        if (!unlocked) return "Unlock with your passkey first."
+        val clean = phrase.trim().lowercase()
+        if (!WakeMatcher.isUsable(clean)) return "Too short. Use two words, like \"suno Vyom\"."
+        lifecycleScope.launch {
+            val current = settings.wakePhrases.first()
+            if (current.size < MAX_PHRASES && current.none { same(it, clean) }) settings.setWakePhrases(current + clean)
+        }
+        return null
+    }
+
+    override fun removeWakePhrase(phrase: String) {
+        if (!unlocked) return
+        lifecycleScope.launch { settings.setWakePhrases(settings.wakePhrases.first() - phrase) }
+    }
+
+    override fun addSosPhrase(phrase: String): String? {
+        if (!unlocked) return "Unlock with your passkey first."
+        val clean = phrase.trim().lowercase()
+        if (!WakeMatcher.isUsable(clean)) return "Too short. Use two or three words."
+        lifecycleScope.launch {
+            if (settings.wakePhrases.first().any { same(it, clean) }) return@launch
+            val current = settings.sosPhrases.first()
+            if (current.size < MAX_PHRASES && current.none { same(it, clean) }) settings.setSosPhrases(current + clean)
+        }
+        return null
+    }
+
+    override fun removeSosPhrase(phrase: String) {
+        if (!unlocked) return
+        lifecycleScope.launch { settings.setSosPhrases(settings.sosPhrases.first() - phrase) }
+    }
+
+    override fun pickSosContact() {
+        if (!unlocked) return
+        try {
+            contactPicker.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
+        } catch (e: Exception) {
+            feedback.say("I couldn't open your contacts.")
+        }
+    }
+
+    override fun removeSosContact(contact: TrustedContact) {
+        if (!unlocked) return
+        lifecycleScope.launch { settings.setSosContacts(settings.sosContacts.first() - contact) }
+    }
+
+    override fun forgetMemory(fact: String) = memory.remove(fact)
+
+    override fun forgetAllMemories() = memory.clear()
+
     // ---------------------------------------------------------------- helpers
 
-    private fun askPermissions() {
-        val wanted = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.READ_CONTACTS)
-            add(Manifest.permission.CALL_PHONE)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+    @SuppressLint("Range")
+    private fun addTrustedContact(uri: Uri) {
+        val picked = try {
+            contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) TrustedContact(c.getString(0).orEmpty(), c.getString(1).orEmpty().filter { it.isDigit() || it == '+' }) else null
+            }
+        } catch (e: Exception) {
+            null
+        } ?: return
+        if (picked.number.isBlank()) return
+        lifecycleScope.launch {
+            val current = settings.sosContacts.first()
+            if (current.size < MAX_CONTACTS && current.none { it.number == picked.number }) settings.setSosContacts(current + picked)
         }
-        val missing = wanted.filterNot { hasPermission(it) }
+    }
+
+    private fun same(a: String, b: String) = CommandRouter.normalize(a) == CommandRouter.normalize(b)
+
+    private fun askPermissions() {
+        val missing = BASIC_PERMISSIONS.filterNot { hasPermission(it) }
         if (missing.isEmpty()) startAssistant() else permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun askBatteryExemption() {
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
     }
 
     private fun startAssistant() {
@@ -241,4 +422,23 @@ class MainActivity : ComponentActivity(), UiActions {
 
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private companion object {
+        const val MAX_PHRASES = 8
+        const val MAX_CONTACTS = 5
+
+        val BASIC_PERMISSIONS = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.CAMERA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        val SOS_PERMISSIONS = listOf(
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+    }
 }

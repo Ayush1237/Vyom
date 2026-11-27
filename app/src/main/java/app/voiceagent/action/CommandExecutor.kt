@@ -16,6 +16,8 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import app.voiceagent.brain.Brain
 import app.voiceagent.brain.Planner
+import app.voiceagent.camera.CameraActivity
+import app.voiceagent.core.Care
 import app.voiceagent.core.Command
 import app.voiceagent.core.CommandRouter
 import app.voiceagent.core.FeatureFlag
@@ -25,7 +27,10 @@ import app.voiceagent.core.Replies
 import app.voiceagent.core.SystemTarget
 import app.voiceagent.core.TaskSplitter
 import app.voiceagent.core.VolumeChange
+import app.voiceagent.core.WakeMatcher
+import app.voiceagent.memory.MemoryStore
 import app.voiceagent.output.Feedback
+import app.voiceagent.safety.SosManager
 import app.voiceagent.service.NotificationReader
 import app.voiceagent.service.PhoneControlService
 import app.voiceagent.settings.SettingsRepository
@@ -60,6 +65,8 @@ class CommandExecutor(
     private val contacts = Contacts(this.context)
     private val files = FileFinder(this.context)
     private val whatsApp = WhatsAppSkill(this.context)
+    private val memory = MemoryStore.get(this.context)
+    private val sosManager = SosManager.get(this.context)
 
     private class Outcome(val ok: Boolean, val reply: String?)
 
@@ -84,6 +91,19 @@ class CommandExecutor(
         val tasksOn = flags[FeatureFlag.MULTI_STEP_TASKS] != false
         val command = router.route(text)
         try {
+            // Someone in distress always gets a caring answer and a helpline, brain or not.
+            if (Care.isCrisis(text)) {
+                voice.say(Replies.crisisSupport(lang))
+                return
+            }
+            // The owner's own SOS code words work in a normal conversation too, discreetly.
+            if (flags[FeatureFlag.SOS] != false) {
+                val code = WakeMatcher.match(text, settings.sosPhrases.first())
+                if (code != null && code !in WakeMatcher.DEFAULT_SOS) {
+                    run(Command.Sos(true), lang, Voice(quiet = true, autoSilent = true), flags)
+                    return
+                }
+            }
             if (command !is Command.AskBrain) {
                 run(command, lang, voice, flags)
                 return
@@ -117,6 +137,19 @@ class CommandExecutor(
         }
     }
 
+    /**
+     * Starts SOS straight from an SOS phrase heard by the wake word listener. The owner's own code
+     * words are [discreet]: she vibrates instead of speaking, so nobody nearby knows.
+     */
+    suspend fun startSos(lang: Lang, discreet: Boolean) {
+        val flags = settings.flags.first()
+        val voice = Voice(
+            quiet = discreet || flags[FeatureFlag.NARRATE_STEPS] == false,
+            autoSilent = flags[FeatureFlag.AUTO_SILENT] != false,
+        )
+        run(Command.Sos(true), lang, voice, flags)
+    }
+
     /** Loads the brain early when the user seems to be asking a question. */
     fun warmUpBrain() = brain.warmUp()
 
@@ -126,6 +159,10 @@ class CommandExecutor(
             // WhatsApp and file sending take a few seconds: show the orb and narrate.
             command is Command.SendFile || command is Command.OpenChat ||
                 (command is Command.SendMessage && command.viaWhatsApp) -> runTask(listOf(command), lang, voice, flags)
+            command is Command.Sos && command.start && flags[FeatureFlag.SOS] != false -> {
+                voice.say(Replies.sosSending(lang))
+                perform(command, lang, flags).reply?.let { voice.say(it, afterNarration = true) }
+            }
             command is Command.ToggleFeature && command.flag == FeatureFlag.NARRATE_STEPS -> {
                 settings.set(FeatureFlag.NARRATE_STEPS, command.on)
                 feedback.say(Replies.quietMode(lang, !command.on), autoSilent = true, forceSilent = !command.on)
@@ -222,12 +259,70 @@ class CommandExecutor(
         Command.ReadNotifications -> readNotifications(lang, flags)
         Command.BatteryStatus -> battery(lang)
         Command.TimeNow -> LocalTime.now().let { Outcome(true, Replies.timeNow(lang, it.hour, it.minute)) }
-        is Command.ToggleFeature -> {
+        is Command.ToggleFeature -> if (command.flag.comingSoon) {
+            Outcome(false, Replies.comingSoon(lang, command.flag.title))
+        } else {
             settings.set(command.flag, command.on)
             Outcome(true, Replies.featureSwitched(lang, command.flag.title, command.on))
         }
+        is Command.Sos -> sos(command.start, lang, flags)
+        is Command.Remember -> when {
+            flags[FeatureFlag.COMPANION_MEMORY] == false -> Outcome(false, Replies.featureOff(lang, FeatureFlag.COMPANION_MEMORY.title))
+            else -> {
+                memory.add(command.fact)
+                Outcome(true, Replies.remembered(lang))
+            }
+        }
+        Command.Recall -> {
+            val facts = memory.facts.value
+            if (facts.isEmpty()) Outcome(true, Replies.nothingRemembered(lang))
+            else Outcome(true, "${Replies.recallIntro(lang)} ${facts.joinToString(". ")}.")
+        }
+        is Command.Forget -> {
+            val hint = command.fact
+            when {
+                hint == null -> {
+                    memory.clear()
+                    Outcome(true, Replies.forgotAll(lang))
+                }
+                memory.forget(hint) -> Outcome(true, Replies.forgotten(lang))
+                else -> Outcome(false, Replies.notInMemory(lang))
+            }
+        }
+        is Command.ScreenCurtain -> {
+            val control = PhoneControlService.instance
+            when {
+                flags[FeatureFlag.SCREEN_CURTAIN] == false -> Outcome(false, Replies.featureOff(lang, FeatureFlag.SCREEN_CURTAIN.title))
+                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control.curtain(command.on) -> Outcome(true, Replies.curtain(lang, command.on))
+                else -> Outcome(false, Replies.couldNotDoThat(lang))
+            }
+        }
+        Command.CameraRead -> when {
+            flags[FeatureFlag.CAMERA_READING] == false -> Outcome(false, Replies.featureOff(lang, FeatureFlag.CAMERA_READING.title))
+            startSafely(CameraActivity.intent(context, CameraActivity.MODE_READ, lang)) -> Outcome(true, null)
+            else -> Outcome(false, Replies.couldNotDoThat(lang))
+        }
+        Command.DescribeScene -> when {
+            flags[FeatureFlag.SCENE_DESCRIPTION] == false -> Outcome(false, Replies.featureOff(lang, FeatureFlag.SCENE_DESCRIPTION.title))
+            !brain.isInstalled() -> Outcome(false, Replies.needBrainForScene(lang))
+            startSafely(CameraActivity.intent(context, CameraActivity.MODE_SCENE, lang)) -> Outcome(true, null)
+            else -> Outcome(false, Replies.couldNotDoThat(lang))
+        }
         is Command.Task -> Outcome(false, Replies.couldNotDoThat(lang))
         is Command.AskBrain -> Outcome(false, Replies.couldNotDoThat(lang))
+    }
+
+    private suspend fun sos(start: Boolean, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome {
+        if (!start) {
+            return if (sosManager.stop()) Outcome(true, Replies.sosStopped(lang)) else Outcome(true, Replies.sosNotRunning(lang))
+        }
+        if (flags[FeatureFlag.SOS] == false) return Outcome(false, Replies.featureOff(lang, FeatureFlag.SOS.title))
+        return when (val result = sosManager.start()) {
+            is SosManager.Result.Sent -> Outcome(true, Replies.sosSent(lang, result.contacts))
+            SosManager.Result.NoContacts -> Outcome(false, Replies.sosNoContacts(lang))
+            SosManager.Result.NeedPermission -> Outcome(false, Replies.sosNeedPermission(lang))
+        }
     }
 
     private fun withControl(lang: Lang, block: (PhoneControlService) -> Boolean): Outcome {

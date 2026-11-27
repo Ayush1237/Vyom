@@ -19,6 +19,10 @@ class CommandRouter {
 
     // Order matters: specific rules first, open-app last.
     private val rules: List<(Normalized) -> Command?> = listOf(
+        ::sos,
+        ::memory,
+        ::curtain,
+        ::camera,
         ::quietMode,
         ::readNotifications,
         ::showNumbers,
@@ -42,6 +46,46 @@ class CommandRouter {
         { n -> tapText(n.text) },
         { n -> openApp(n.text) },
     )
+
+    // SOS, camera and curtain phrases only count when they are (nearly) the whole sentence,
+    // so "send Ayush a message I am safe" stays a message and "meri homework me madad karo" a question.
+    private fun sos(n: Normalized): Command? {
+        val t = n.text
+        if (hasShort(t, *SOS_STOP)) return Command.Sos(false)
+        if (t in SOS_EXACT || hasShort(t, *SOS_START)) return Command.Sos(true)
+        return null
+    }
+
+    private fun memory(n: Normalized): Command? {
+        val t = n.text
+        REMEMBER.matchEntire(t)?.let { return Command.Remember(n.original(it.groups[1]!!.range)) }
+        REMEMBER_HI.matchEntire(t)?.let { return Command.Remember(n.original(it.groups[1]!!.range)) }
+        if (has(t, *RECALL)) return Command.Recall
+        if (has(t, "forget everything", "sab bhool jao", "sab kuch bhool jao")) return Command.Forget(null)
+        FORGET.matchEntire(t)?.let { return Command.Forget(n.original(it.groups[1]!!.range)) }
+        FORGET_HI.matchEntire(t)?.let { return Command.Forget(n.original(it.groups[1]!!.range)) }
+        return null
+    }
+
+    private fun curtain(n: Normalized): Command? = when {
+        hasShort(n.text, "parda hatao", "curtain off", "screen curtain off", "screen dikhao", "screen wapas lao") -> Command.ScreenCurtain(false)
+        hasShort(n.text, "parda lagao", "curtain on", "screen curtain on", "screen chhupao", "screen kala karo", "screen black karo") ->
+            Command.ScreenCurtain(true)
+        else -> null
+    }
+
+    private fun camera(n: Normalized): Command? = when {
+        hasShort(
+            n.text, "camera se padho", "camera se padh", "read with camera", "read this", "ye padho", "yeh padho", "isko padho",
+            "ise padho", "read the text", "kya likha hai isme", "is pe kya likha hai", "is par kya likha hai",
+        ) -> Command.CameraRead
+        hasShort(
+            n.text, "describe surroundings", "whats around me", "what is around me", "whats in front of me", "what is in front of me",
+            "aas paas kya hai", "aaspaas kya hai", "saamne kya hai", "samne kya hai", "mere saamne kya hai", "mere samne kya hai",
+            "describe this", "ye kya hai", "yeh kya hai", "dekho kya hai",
+        ) -> Command.DescribeScene
+        else -> null
+    }
 
     private fun quietMode(n: Normalized): Command? = when {
         has(n.text, *QUIET_ON) -> Command.ToggleFeature(FeatureFlag.NARRATE_STEPS, false)
@@ -270,6 +314,13 @@ class CommandRouter {
         }
     }
 
+    /** Like [has], but the sentence may have at most two words more than the phrase. */
+    private fun hasShort(t: String, vararg options: String): Boolean {
+        val words = t.count { it == ' ' } + 1
+        val padded = " $t "
+        return options.any { padded.contains(" $it ") && words <= it.count { c -> c == ' ' } + 3 }
+    }
+
     /** True if [t] contains any of [options] as whole words or phrases. */
     private fun has(t: String, vararg options: String): Boolean {
         val padded = " $t "
@@ -345,7 +396,8 @@ class CommandRouter {
             "setings" to "settings", "taip" to "tap", "klik" to "click", "nambar" to "number", "opan" to "open",
             "du" to "do", "distarb" to "disturb", "mobail" to "mobile", "notifikeshan" to "notifications",
             "notifikeshans" to "notifications", "taim" to "time", "samay" to "time", "mud" to "mood",
-            "kaimara" to "camera", "rid" to "read", "skrinshat" to "screenshot", "chait" to "chat", "chaet" to "chat",
+            "kaimara" to "camera", "rid" to "read", "eses" to "sos", "imarjensi" to "emergency",
+            "helap" to "help", "sef" to "safe", "seif" to "safe", "karten" to "curtain", "skrinshat" to "screenshot", "chait" to "chat", "chaet" to "chat",
             "fail" to "file", "pidief" to "pdf", "pidiaef" to "pdf", "nambars" to "numbers",
         )
 
@@ -381,6 +433,25 @@ class CommandRouter {
             "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "zip", "rar", "apk",
             "jpg", "jpeg", "png", "webp", "gif", "heic", "mp4", "mkv", "mov", "mp3", "m4a", "wav", "aac", "opus",
         )
+
+        private val SOS_EXACT = setOf("sos", "bachao", "emergency")
+        private val SOS_START = arrayOf(
+            "help vyom", "vyom help", "help me vyom", "sos vyom", "bachao vyom", "vyom bachao", "bachao bachao",
+            "madad karo", "meri madad karo", "emergency hai", "its an emergency", "call for help", "send sos",
+        )
+        private val SOS_STOP = arrayOf(
+            "i am safe", "im safe", "i am safe now", "main safe hoon", "main safe hun", "mai safe hu", "main safe hu",
+            "sos band karo", "sos cancel", "cancel sos", "stop sos", "sos off",
+        )
+
+        private val REMEMBER = Regex("(?:please )?remember (?:that )?(.+)")
+        private val REMEMBER_HI = Regex("(?:yaad rakho|yaad rakhna|yad rakho|yad rakhna)(?: ki)? (.+)")
+        private val RECALL = arrayOf(
+            "what do you remember", "what you remember", "kya yaad hai", "kya kya yaad hai", "tumhe kya yaad hai",
+            "tumko kya yaad hai", "mere bare me kya yaad hai", "mere baare mein kya yaad hai", "kya yad hai",
+        )
+        private val FORGET = Regex("forget (?:that |about )?(.+)")
+        private val FORGET_HI = Regex("(.+?) (?:wali baat )?(?:bhool jao|bhul jao|bhool jana|bhul jana)")
 
         private val QUIET_ON = arrayOf(
             "bina bole", "bina bolke", "bina bole kam karo", "chup chap", "chupchap", "work silently", "work quietly",

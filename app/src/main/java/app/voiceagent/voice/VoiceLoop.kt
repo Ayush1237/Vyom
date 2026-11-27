@@ -39,6 +39,8 @@ class VoiceLoop(
     private val feedback: Feedback,
     private val executor: CommandExecutor,
     private val scope: CoroutineScope,
+    /** Called right before the microphone is needed, so the wake word listener can let go of it. */
+    private val beforeListen: () -> Unit = {},
 ) : Listener.Callbacks {
     private val router = CommandRouter()
     private val predictor = IntentPredictor(router)
@@ -56,6 +58,7 @@ class VoiceLoop(
 
     private fun startListening(followUp: Boolean) {
         this.followUp = followUp
+        beforeListen()
         feedback.stop()
         if (!followUp) work?.cancel()
         scope.launch {
