@@ -1,0 +1,21 @@
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+# Large model and language files are downloaded as packs, never committed
+models/
+*.gguf
+*.onnx
+*.tflite
+build-error.txt

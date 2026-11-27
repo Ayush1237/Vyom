@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Placeholder until the product name is chosen -->
+    <string name="app_name">Assistant</string>
+    <string name="accessibility_description">Lets the assistant read the screen and tap, scroll and type for you when you ask by voice. Built for blind and low-vision users. Nothing it reads leaves your phone.</string>
+</resources>
