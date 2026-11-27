@@ -5,23 +5,17 @@ low-vision users, later for everyone. Target phone: iQOO Neo 10R (12 GB / 256 GB
 
 ## Status
 
-**Version 0.2.0-m1: milestones M0 and M1.**
+**Version 0.3.0.** Hold volume-down (or tap the orb) and speak in Hindi, Hinglish or English.
 
-**M1 – voice:** hold volume-down (or tap Talk in the notification, the Quick Settings tile or the
-app) and speak. She hears you on-device, guesses while you talk, answers right after you stop,
-keeps listening briefly for a follow-up, and stops talking when you interrupt. Pick her female
-voice under "Her voice". The wake word arrives in M1b once her name is chosen.
+- Phone control: apps, back/home/lock, tap by name, "numbers dikhao" + "tap 7", scroll, type, read screen.
+- Calls, SMS, WhatsApp chats, files and messages; alarms, timers, torch, volume, Do Not Disturb.
+- Multi-step tasks narrated step by step, with a floating animated orb; "bina bole kaam karo" to work silently.
+- Offline brain (on-device LLM) for questions and planning longer tasks.
+- Reads notifications aloud. Silent mode when the phone is muted.
+- Every feature has a switch in Settings (see `docs/FEATURE_FLAGS.md`).
 
-**M0 – foundation:**
-
-- A master switch that starts the assistant's background service ("Assistant is on" notification).
-- Every feature switch from the plan, grouped (Voice, Phone control, Brain, Safety, Companion,
-  Languages, Privacy). Features waiting for approval are off and marked.
-- A **type-to-test box**: type commands like `torch on`, `Rahul ko call karo`, `5 minute ka timer`,
-  `go back`, `read the screen`, `mood sensing off`, and the assistant does them and replies.
-- **Silent mode**: with volume at zero or the phone on silent, replies are shown and buzzed, not spoken.
-- Phone control through the Accessibility service: back, home, recents, notifications, lock,
-  screenshot, tap by name, scroll, read the screen.
+Next: Shizuku power mode and in-app updates, camera reading and scene description, safety
+(SOS, voice unlock, watch alert), companion mode, photo and recording sorting.
 
 ## Install on the phone
 
@@ -39,10 +33,12 @@ To build locally instead: open the folder in Android Studio and press Run, or ru
 ## Project layout
 
 ```
-core/   Pure Kotlin, no Android: CommandRouter (English/Hinglish/Hindi → command),
-        IntentPredictor (guesses intent while you speak), FeatureFlag (every switch). Unit-tested.
-app/    Android app: settings and voice screens, AssistantService (background), VoiceLoop,
-        Listener (on-device speech), PhoneControlService (Accessibility), CommandExecutor, Feedback.
+core/   Pure Kotlin, no Android, unit-tested: CommandRouter (English/Hinglish/Hindi → command),
+        Transliterator (Devanagari → Hinglish), Phonetic (sound-alike names), TaskSplitter
+        (multi-step tasks), IntentPredictor, Lang + Replies (English/Hindi replies), FeatureFlag.
+app/    Android app: ui (tabs, orb), voice (VoiceLoop), audio (Listener), action (CommandExecutor),
+        brain (on-device LLM, model download, planner), skills (contacts, files, WhatsApp),
+        service (assistant, phone control, notifications, Quick Settings tile), overlay, output.
 docs/   ARCHITECTURE, FEATURE_FLAGS, ROADMAP, SECURITY.
 ```
 

@@ -15,3 +15,7 @@ These apply to every change.
 8. **Release builds** are shrunk and obfuscated; no analytics or ad SDKs; no secrets in the repo.
 9. **Honest AI.** The assistant says it is an AI when asked.
 10. `allowBackup` is off so phone backups cannot copy the assistant's data.
+11. **Internet** is used only to download the offline brain model (from Hugging Face). The brain
+    itself runs on the phone; questions and answers never leave it.
+12. **All files access** is used only to find a file the user names and share it with the app
+    they choose (WhatsApp). Files are never uploaded anywhere by this app.

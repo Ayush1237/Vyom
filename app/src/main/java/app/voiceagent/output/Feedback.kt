@@ -137,16 +137,21 @@ class Feedback private constructor(private val appContext: Context) : TextToSpee
 
     private fun chooseVoiceFor(text: String) {
         val hindi = Transliterator.hasDevanagari(text)
-        val voices = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired }
+        val all = tts.voices.orEmpty()
+        val offline = all.filter { !it.isNetworkConnectionRequired }
         val wanted = if (hindi) hindiVoiceName else englishVoiceName
-        val voice = voices.firstOrNull { it.name == wanted }
+        val voice = all.firstOrNull { it.name == wanted }
             ?: if (hindi) {
-                voices.firstOrNull { it.locale.language == "hi" }
+                // Prefer an offline Hindi voice; an online one is better than reading Hindi with an English voice.
+                offline.firstOrNull { it.locale.language == "hi" } ?: all.firstOrNull { it.locale.language == "hi" }
             } else {
-                voices.firstOrNull { it.locale.toLanguageTag() == "en-IN" } ?: voices.firstOrNull { it.locale.language == "en" }
+                offline.firstOrNull { it.locale.toLanguageTag() == "en-IN" } ?: offline.firstOrNull { it.locale.language == "en" }
             }
         if (voice != null && tts.voice?.name != voice.name) tts.setVoice(voice)
     }
+
+    /** True if any Hindi voice is installed. */
+    fun hasHindiVoice(): Boolean = ready && tts.voices.orEmpty().any { it.locale.language == "hi" && !it.isNetworkConnectionRequired }
 
     /** Stop talking at once, e.g. when the user interrupts her. */
     fun stop() {

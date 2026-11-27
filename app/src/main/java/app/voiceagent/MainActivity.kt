@@ -161,6 +161,11 @@ class MainActivity : ComponentActivity(), UiActions {
             Environment.isExternalStorageManager(),
         ) { open(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) },
         SetupItem(
+            "Hindi voice",
+            "So she can speak Hindi. Install \"Hindi (India)\" in text-to-speech settings",
+            feedback.hasHindiVoice(),
+        ) { open(Intent("com.android.settings.TTS_SETTINGS")) },
+        SetupItem(
             "Offline brain",
             "Open the Brain tab to download it (about ${ModelStore.MODEL.sizeGb} GB)",
             models.isReady(),

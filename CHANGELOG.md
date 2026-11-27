@@ -2,6 +2,26 @@
 
 Newest first.
 
+## 0.3.0 – 2026-11-27
+
+- **Hindi:** understands Hindi (Devanagari), Hinglish and English. Listens with the Hindi
+  recognizer (falls back to English if the Hindi pack is missing) and replies in the language
+  you spoke, with a Hindi voice for Hindi.
+- **Sound-alike names:** "यूट्यूब" finds YouTube, "व्हाट्सएप" finds WhatsApp, contacts too.
+- **Offline brain:** on-device LLM (Gemma 4 E2B, about 2.6 GB, downloaded from the Brain tab).
+  Answers questions, spoken sentence by sentence as it writes. Loads on demand, unloads when idle.
+- **Multi-step tasks:** e.g. "WhatsApp kholo, Ayush ki chat kholo, usko xyz.pdf bhejo, phir message
+  likho ki kaam ho gaya aur Ayush ko bhej do". Rules handle common chains instantly; the brain plans
+  the rest. Each step is spoken ("Ayush ko xyz.pdf bhej rahi hoon…") and skipped steps keep it fast.
+- **WhatsApp:** open a chat, send a file, send a message (presses Send for you).
+- **Work silently:** "bina bole kaam karo" / "bol ke batao".
+- **Animated orb:** on the home screen, and floating over other apps while she works.
+- **Number overlay:** "numbers dikhao", then "tap 7".
+- **Read notifications aloud:** "notifications padho".
+- **Type by voice:** "type hello" / "hello likho".
+- **New interface:** Home, Brain & voice, Settings tabs, with a setup checklist.
+- Kotlin 2.4, 64-bit ARM build.
+
 ## 0.2.1 – 2026-11-27
 
 - Test builds are now signed with one fixed key, so each new APK installs over the previous one

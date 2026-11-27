@@ -10,10 +10,13 @@ Generated from `core/.../FeatureFlag.kt`. Every feature can be switched in Setti
 | Human-like listening | `human_listening` | Voice | On | M1 |  |
 | Stay quiet when volume is off | `auto_silent` | Voice | On | M1 |  |
 | Female voice | `female_voice` | Voice | On | M1 |  |
+| Speak while working | `narrate_steps` | Voice | On | M2 |  |
+| Animated orb while working | `animation` | Voice | On | M2 |  |
 | Full phone control | `phone_control` | Phone control | On | M2 |  |
-| Number overlay ("tap 7") | `number_overlay` | Phone control | Off | M2 | Yes |
+| Number overlay ("tap 7") | `number_overlay` | Phone control | On | M2 |  |
 | Power mode (Wi-Fi, data, airplane via Shizuku) | `power_mode` | Phone control | On | M2 |  |
 | Calls and SMS | `calls_sms` | Phone control | On | M2 |  |
+| Multi-step tasks (WhatsApp, files) | `multi_step_tasks` | Phone control | On | M2 |  |
 | Read notifications aloud | `read_notifications` | Phone control | On | M2 |  |
 | Works on lock screen | `lock_screen_mode` | Phone control | On | M2 |  |
 | Offline brain (LLM) | `offline_llm` | Brain and vision | On | M3 |  |
