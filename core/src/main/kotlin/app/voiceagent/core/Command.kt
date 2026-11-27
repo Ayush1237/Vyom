@@ -8,12 +8,18 @@ enum class ScrollDirection { UP, DOWN }
 
 enum class SystemTarget { WIFI, BLUETOOTH, MOBILE_DATA, AIRPLANE_MODE, HOTSPOT, DO_NOT_DISTURB, SILENT }
 
-/** What the fast router understood. Anything it cannot map becomes [AskBrain] for the LLM. */
+/** What she understood. Anything the fast router cannot map becomes [AskBrain] for the LLM. */
 sealed interface Command {
     data class OpenApp(val appName: String) : Command
     data class Global(val action: GlobalAction) : Command
     data class Call(val contact: String) : Command
-    data class SendMessage(val contact: String, val text: String, val viaWhatsApp: Boolean) : Command
+
+    /** [contact] null = the person from the previous step ("send him ..."). */
+    data class SendMessage(val contact: String?, val text: String, val viaWhatsApp: Boolean) : Command
+    data class OpenChat(val contact: String?) : Command
+    data class SendFile(val contact: String?, val fileName: String) : Command
+    data class TypeText(val text: String) : Command
+
     data class SetAlarm(val hour: Int, val minute: Int) : Command
     data class SetTimer(val seconds: Int) : Command
     data class Torch(val on: Boolean) : Command
@@ -21,10 +27,15 @@ sealed interface Command {
     data class SystemToggle(val target: SystemTarget, val on: Boolean) : Command
     data class TapText(val text: String) : Command
     data class TapNumber(val number: Int) : Command
+    data class ShowNumbers(val show: Boolean) : Command
     data class Scroll(val direction: ScrollDirection) : Command
     data object ReadScreen : Command
+    data object ReadNotifications : Command
     data object BatteryStatus : Command
     data object TimeNow : Command
     data class ToggleFeature(val flag: FeatureFlag, val on: Boolean) : Command
+
+    /** Several steps done one after another, e.g. open WhatsApp, open a chat, send a file. */
+    data class Task(val steps: List<Command>) : Command
     data class AskBrain(val text: String) : Command
 }

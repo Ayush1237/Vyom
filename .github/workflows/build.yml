@@ -29,6 +29,15 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Check the offline brain download link
+        continue-on-error: true
+        run: |
+          curl -sIL -o /dev/null -w "brain model: HTTP %{http_code}, %{size_download} bytes, final %{url_effective}\n" \
+            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+          curl -s "https://huggingface.co/api/models/litert-community/gemma-4-E2B-it-litert-lm" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print('gated:', d.get('gated')); [print(' file:', s['rfilename']) for s in d.get('siblings',[])]" || true
+          curl -s "https://dl.google.com/dl/android/maven2/com/google/ai/edge/litertlm/litertlm-android/maven-metadata.xml" | grep -E "<(latest|release)>" || true
+
       - name: Core tests
         run: ./gradlew --no-daemon :core:test
 

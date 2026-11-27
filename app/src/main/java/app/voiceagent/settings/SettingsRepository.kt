@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
-/** Stores every feature switch and the chosen voice on the phone. Nothing here is synced anywhere. */
+/** Stores every feature switch and the chosen voices on the phone. Nothing here is synced anywhere. */
 class SettingsRepository(context: Context) {
     private val store = context.applicationContext.dataStore
 
@@ -22,8 +22,11 @@ class SettingsRepository(context: Context) {
         FeatureFlag.entries.associateWith { prefs[booleanPreferencesKey(it.key)] ?: it.defaultOn }
     }
 
-    /** Name of the text-to-speech voice the user picked, or null for the default. */
+    /** Text-to-speech voice for English replies, or null for the default. */
     val voiceName: Flow<String?> = store.data.map { it[VOICE_NAME] }
+
+    /** Text-to-speech voice for Hindi replies, or null for the default. */
+    val hindiVoiceName: Flow<String?> = store.data.map { it[HINDI_VOICE_NAME] }
 
     suspend fun isOn(flag: FeatureFlag): Boolean = flags.first()[flag] ?: flag.defaultOn
 
@@ -35,7 +38,12 @@ class SettingsRepository(context: Context) {
         store.edit { it[VOICE_NAME] = name }
     }
 
+    suspend fun setHindiVoiceName(name: String) {
+        store.edit { it[HINDI_VOICE_NAME] = name }
+    }
+
     private companion object {
         val VOICE_NAME = stringPreferencesKey("voice_name")
+        val HINDI_VOICE_NAME = stringPreferencesKey("hindi_voice_name")
     }
 }

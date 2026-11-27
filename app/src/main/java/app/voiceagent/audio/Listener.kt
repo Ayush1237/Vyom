@@ -26,15 +26,22 @@ class Listener(private val context: Context, private val callbacks: Callbacks) {
         fun onFinal(text: String)
         fun onNothingHeard()
         fun onFailed(message: String)
+
+        /** The offline pack for [languageTag] is missing; it has been asked to download. */
+        fun onLanguageUnavailable(languageTag: String)
     }
+
+    private var currentLanguage = "en-IN"
 
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var lastIntent: Intent? = null
     private val finish = Runnable { recognizer?.stopListening() }
 
-    fun start(languageTag: String) {
+    /** Listens in [languageTag]; on Android 14+ it may also switch to [alsoAllowed] mid-sentence. */
+    fun start(languageTag: String, alsoAllowed: List<String> = emptyList()) {
         cancel()
+        currentLanguage = languageTag
         val r = createOnDevice() ?: run {
             callbacks.onFailed(
                 "Offline speech recognition isn't ready on this phone. " +
@@ -72,6 +79,11 @@ class Listener(private val context: Context, private val callbacks: Callbacks) {
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && alsoAllowed.isNotEmpty()) {
+            val languages = ArrayList(listOf(languageTag) + alsoAllowed)
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, languages)
+        }
         lastIntent = intent
         r.startListening(intent)
     }
@@ -108,9 +120,15 @@ class Listener(private val context: Context, private val callbacks: Callbacks) {
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> callbacks.onFailed("I need the microphone permission.")
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    lastIntent?.let { recognizer?.triggerModelDownload(it) }
+                    lastIntent?.let {
+                        try {
+                            recognizer?.triggerModelDownload(it)
+                        } catch (e: Exception) {
+                            // Download will be offered again next time.
+                        }
+                    }
                 }
-                callbacks.onFailed("The offline speech pack for this language is downloading. Please try again in a minute.")
+                callbacks.onLanguageUnavailable(currentLanguage)
             }
             else -> callbacks.onFailed("I couldn't hear that properly. Please try again.")
         }

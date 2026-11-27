@@ -15,8 +15,11 @@ android {
         applicationId = "app.voiceagent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0-m1"
+        versionCode = 3
+        versionName = "0.3.0"
+
+        // The phone (and nearly every modern Android phone) is 64-bit ARM; this keeps the app small.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     // One fixed test key, so every cloud build installs over the previous one.
@@ -63,4 +66,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // Offline brain: Google's on-device LLM runtime
+    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
 }

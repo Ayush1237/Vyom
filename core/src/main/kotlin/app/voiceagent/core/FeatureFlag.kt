@@ -32,10 +32,14 @@ enum class FeatureFlag(
     AUTO_SILENT("auto_silent", "Stay quiet when volume is off", FeatureGroup.VOICE, true, "M1", aliases = listOf("auto silent", "silent listening")),
     FEMALE_VOICE("female_voice", "Female voice", FeatureGroup.VOICE, true, "M1", aliases = listOf("female voice")),
 
+    NARRATE_STEPS("narrate_steps", "Speak while working", FeatureGroup.VOICE, true, "M2", aliases = listOf("narration", "speak steps", "bolna")),
+    ANIMATION("animation", "Animated orb while working", FeatureGroup.VOICE, true, "M2", aliases = listOf("animation", "orb")),
+
     PHONE_CONTROL("phone_control", "Full phone control", FeatureGroup.CONTROL, true, "M2", aliases = listOf("phone control")),
-    NUMBER_OVERLAY("number_overlay", "Number overlay (\"tap 7\")", FeatureGroup.CONTROL, false, "M2", needsApproval = true, aliases = listOf("number overlay", "numbers")),
+    NUMBER_OVERLAY("number_overlay", "Number overlay (\"tap 7\")", FeatureGroup.CONTROL, true, "M2", aliases = listOf("number overlay", "numbers")),
     POWER_MODE("power_mode", "Power mode (Wi-Fi, data, airplane via Shizuku)", FeatureGroup.CONTROL, true, "M2", aliases = listOf("power mode", "shizuku")),
     CALLS_SMS("calls_sms", "Calls and SMS", FeatureGroup.CONTROL, true, "M2", aliases = listOf("calls")),
+    MULTI_STEP_TASKS("multi_step_tasks", "Multi-step tasks (WhatsApp, files)", FeatureGroup.CONTROL, true, "M2", aliases = listOf("tasks", "multi step")),
     READ_NOTIFICATIONS("read_notifications", "Read notifications aloud", FeatureGroup.CONTROL, true, "M2", aliases = listOf("notification reading")),
     LOCK_SCREEN_MODE("lock_screen_mode", "Works on lock screen", FeatureGroup.CONTROL, true, "M2", aliases = listOf("lock screen mode")),
 

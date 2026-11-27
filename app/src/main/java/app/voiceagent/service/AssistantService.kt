@@ -16,6 +16,7 @@ import app.voiceagent.settings.SettingsRepository
 import app.voiceagent.status.VoiceState
 import app.voiceagent.status.VoiceStatus
 import app.voiceagent.voice.VoiceLoop
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -31,7 +32,10 @@ class AssistantService : LifecycleService() {
         val settings = SettingsRepository(this)
         val feedback = Feedback.get(this)
         loop = VoiceLoop(this, settings, feedback, CommandExecutor(this, feedback, settings), lifecycleScope)
-        lifecycleScope.launch { settings.voiceName.collect { feedback.useVoice(it) } }
+        lifecycleScope.launch {
+            settings.voiceName.combine(settings.hindiVoiceName) { en, hi -> en to hi }
+                .collect { (en, hi) -> feedback.useVoices(en, hi) }
+        }
         instance = this
         VoiceStatus.state.value = VoiceState.IDLE
     }
@@ -72,7 +76,7 @@ class AssistantService : LifecycleService() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Assistant is on")
-            .setContentText("Hold volume-down or tap Talk")
+            .setContentText("Hold volume-down or tap Talk. Bolkar kaam karwaiye.")
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_btn_speak_now, "Talk", talk)
             .setOngoing(true)

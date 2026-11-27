@@ -8,12 +8,15 @@ import app.voiceagent.core.FeatureFlag
 import app.voiceagent.core.GuessKind
 import app.voiceagent.core.IntentGuess
 import app.voiceagent.core.IntentPredictor
+import app.voiceagent.core.Lang
+import app.voiceagent.core.Replies
 import app.voiceagent.output.Earcons
 import app.voiceagent.output.Feedback
 import app.voiceagent.settings.SettingsRepository
 import app.voiceagent.status.VoiceState
 import app.voiceagent.status.VoiceStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -22,10 +25,13 @@ import kotlinx.coroutines.launch
  * The conversation loop: listen → guess while you speak → act → reply → keep listening briefly.
  *
  * Human-like listening: each chunk of speech updates a guess of what you want, so she gets ready
- * early (e.g. loads the app list for "open ..."). When the sentence is clearly complete she
+ * early (loads the app list, warms up the brain). When the sentence is clearly complete she
  * answers after a very short pause instead of waiting for a long silence. After replying she
- * listens again for a few seconds, so you can follow up without the trigger. Speaking over her
- * (trigger again) stops her at once.
+ * listens again for a few seconds, so you can follow up without the trigger. Triggering again
+ * while she talks or works stops her at once.
+ *
+ * Hindi: listens with the Hindi recognizer (which also understands Hinglish and English words)
+ * when Hindi or Hinglish is on; falls back to Indian English if the Hindi pack is missing.
  */
 class VoiceLoop(
     context: Context,
@@ -42,19 +48,25 @@ class VoiceLoop(
     private var followUp = false
     private var humanListening = true
     private var lastPrepared: GuessKind? = null
+    private var hindiUnavailable = false
+    private var lastLang = Lang.EN
+    private var work: Job? = null
 
     fun listenNow() = startListening(followUp = false)
 
     private fun startListening(followUp: Boolean) {
         this.followUp = followUp
         feedback.stop()
+        if (!followUp) work?.cancel()
         scope.launch {
             val flags = settings.flags.first()
             humanListening = flags[FeatureFlag.HUMAN_LISTENING] == true
-            val hindiOnly = flags[FeatureFlag.LANG_HINDI] == true &&
-                flags[FeatureFlag.LANG_ENGLISH] != true && flags[FeatureFlag.LANG_HINGLISH] != true
-            val language = if (hindiOnly) "hi-IN" else "en-IN"
-
+            val hindi = flags[FeatureFlag.LANG_HINDI] == true || flags[FeatureFlag.LANG_HINGLISH] == true
+            val english = flags[FeatureFlag.LANG_ENGLISH] == true
+            val (language, others) = when {
+                hindi && !hindiUnavailable -> "hi-IN" to (if (english) listOf("en-IN") else emptyList())
+                else -> "en-IN" to emptyList()
+            }
             if (!followUp) {
                 if (feedback.isSilent()) feedback.buzz() else earcons.listening()
                 delay(EARCON_GAP_MS)
@@ -62,7 +74,7 @@ class VoiceLoop(
             VoiceStatus.heard.value = ""
             VoiceStatus.state.value = VoiceState.LISTENING
             lastPrepared = null
-            listener.start(language)
+            listener.start(language, others)
         }
     }
 
@@ -83,8 +95,9 @@ class VoiceLoop(
     override fun onFinal(text: String) {
         VoiceStatus.heard.value = text
         VoiceStatus.state.value = VoiceState.THINKING
-        scope.launch {
-            executor.execute(router.route(text))
+        lastLang = Lang.detect(text)
+        work = scope.launch {
+            executor.handle(text)
             VoiceStatus.state.value = VoiceState.SPEAKING
             feedback.awaitSilence()
             if (humanListening) startListening(followUp = true) else VoiceStatus.state.value = VoiceState.IDLE
@@ -93,7 +106,7 @@ class VoiceLoop(
 
     override fun onNothingHeard() {
         VoiceStatus.state.value = VoiceState.IDLE
-        if (!followUp) feedback.say("I didn't catch that.")
+        if (!followUp) feedback.say(Replies.didNotCatch(lastLang))
     }
 
     override fun onFailed(message: String) {
@@ -102,15 +115,27 @@ class VoiceLoop(
         feedback.say(message)
     }
 
+    override fun onLanguageUnavailable(languageTag: String) {
+        if (languageTag == "hi-IN" && !hindiUnavailable) {
+            // Hindi pack is downloading: listen in English for now, try Hindi again next time the app starts.
+            hindiUnavailable = true
+            startListening(followUp = followUp)
+            return
+        }
+        onFailed("The offline speech pack is downloading. Please try again in a minute.")
+    }
+
     /** Get ready for what the user is probably asking, before they finish speaking. */
     private fun prepare(guess: IntentGuess) {
         when (guess.kind) {
             GuessKind.OPEN_APP -> scope.launch { executor.warmUp() }
-            else -> Unit // M3: warm up the LLM for QUESTION
+            GuessKind.QUESTION -> executor.warmUpBrain()
+            else -> Unit
         }
     }
 
     fun shutdown() {
+        work?.cancel()
         listener.cancel()
         earcons.release()
     }

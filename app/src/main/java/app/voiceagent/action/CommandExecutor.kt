@@ -12,79 +12,262 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
-import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import app.voiceagent.brain.Brain
+import app.voiceagent.brain.Planner
 import app.voiceagent.core.Command
+import app.voiceagent.core.CommandRouter
 import app.voiceagent.core.FeatureFlag
+import app.voiceagent.core.Lang
+import app.voiceagent.core.Phonetic
+import app.voiceagent.core.Replies
 import app.voiceagent.core.SystemTarget
+import app.voiceagent.core.TaskSplitter
 import app.voiceagent.core.VolumeChange
 import app.voiceagent.output.Feedback
+import app.voiceagent.service.NotificationReader
 import app.voiceagent.service.PhoneControlService
 import app.voiceagent.settings.SettingsRepository
+import app.voiceagent.skills.Contact
+import app.voiceagent.skills.Contacts
+import app.voiceagent.skills.FileFinder
+import app.voiceagent.skills.WhatsAppSkill
+import app.voiceagent.status.VoiceState
+import app.voiceagent.status.VoiceStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
-/** Carries out a [Command] and tells the user what happened (spoken, or buzz + text when silent). */
+/**
+ * Understands what the user said and does it: single commands, multi-step tasks (narrated step
+ * by step, with the floating orb) and open questions for the offline brain.
+ * Replies come in the user's language; "bina bole kaam karo" makes her work silently.
+ */
 class CommandExecutor(
     context: Context,
     private val feedback: Feedback,
     private val settings: SettingsRepository,
 ) {
     private val context = context.applicationContext
-    private val clock = DateTimeFormatter.ofPattern("h:mm a")
+    private val router = CommandRouter()
+    private val splitter = TaskSplitter(router)
+    private val brain = Brain.get(this.context)
+    private val planner = Planner(brain)
+    private val contacts = Contacts(this.context)
+    private val files = FileFinder(this.context)
+    private val whatsApp = WhatsAppSkill(this.context)
 
-    suspend fun execute(command: Command) {
-        val autoSilent = settings.isOn(FeatureFlag.AUTO_SILENT)
-        val reply: String? = try {
-            perform(command)
-        } catch (e: SecurityException) {
-            "I need a permission for that. Please allow it in Settings."
-        } catch (e: Exception) {
-            "Something went wrong: ${e.message ?: "unknown error"}."
+    private class Outcome(val ok: Boolean, val reply: String?)
+
+    /** How she talks for this request: normally, or silently (text on screen + vibration). */
+    private inner class Voice(val quiet: Boolean, val autoSilent: Boolean) {
+        private val silent: Boolean get() = quiet || (autoSilent && feedback.isSilent())
+
+        fun say(text: String, afterNarration: Boolean = false) =
+            feedback.say(text, autoSilent, forceSilent = quiet, queue = afterNarration)
+
+        fun progress(text: String) {
+            VoiceStatus.step.value = text
+            if (!silent) feedback.narrate(text) else VoiceStatus.reply.value = text
         }
-        reply?.let { feedback.say(it, autoSilent) }
     }
 
-    /** Runs the command and returns what to say back (null = the action speaks for itself). */
-    private suspend fun perform(command: Command): String? = when (command) {
-        is Command.OpenApp -> openApp(command.appName)
-        is Command.Global -> withControl("do that") { it.global(command.action) }
-        is Command.Call -> call(command.contact)
-        is Command.SendMessage -> sendMessage(command)
-        is Command.SetAlarm -> setAlarm(command.hour, command.minute)
-        is Command.SetTimer -> setTimer(command.seconds)
-        is Command.Torch -> torch(command.on)
-        is Command.Volume -> volume(command.change)
-        is Command.SystemToggle -> systemToggle(command.target, command.on)
-        is Command.TapText -> withControl("find \"${command.text}\" on the screen") { it.tapText(command.text) }
-        is Command.TapNumber -> "The number overlay arrives in milestone 2."
-        is Command.Scroll -> withControl("scroll here") { it.scroll(command.direction) }
-        Command.ReadScreen -> readScreen()
-        Command.BatteryStatus -> battery()
-        Command.TimeNow -> "It's ${LocalTime.now().format(clock)}."
+    /** Main entry: one sentence typed or spoken by the user. */
+    suspend fun handle(text: String) {
+        val flags = settings.flags.first()
+        val lang = Lang.detect(text)
+        val voice = Voice(quiet = flags[FeatureFlag.NARRATE_STEPS] == false, autoSilent = flags[FeatureFlag.AUTO_SILENT] != false)
+        val tasksOn = flags[FeatureFlag.MULTI_STEP_TASKS] != false
+        val command = router.route(text)
+        try {
+            if (command !is Command.AskBrain) {
+                run(command, lang, voice, flags)
+                return
+            }
+            if (tasksOn) {
+                splitter.split(text)?.let {
+                    runTask(it.steps, lang, voice, flags)
+                    return
+                }
+            }
+            val brainOn = flags[FeatureFlag.OFFLINE_LLM] != false
+            if (tasksOn && brainOn && brain.isInstalled() && looksLikeTask(text)) {
+                VoiceStatus.state.value = VoiceState.THINKING
+                voice.progress(Replies.planning(lang))
+                val steps = planner.plan(text)
+                if (!steps.isNullOrEmpty()) {
+                    runTask(steps, lang, voice, flags)
+                    return
+                }
+            }
+            brainReply(text, lang, voice, brainOn)
+        } catch (e: CancellationException) {
+            PhoneControlService.instance?.hideTask()
+            throw e
+        } catch (e: SecurityException) {
+            voice.say(Replies.needPermission(lang))
+        } catch (e: Exception) {
+            voice.say(Replies.somethingWentWrong(lang))
+        } finally {
+            VoiceStatus.step.value = ""
+        }
+    }
+
+    /** Loads the brain early when the user seems to be asking a question. */
+    fun warmUpBrain() = brain.warmUp()
+
+    private suspend fun run(command: Command, lang: Lang, voice: Voice, flags: Map<FeatureFlag, Boolean>) {
+        when {
+            command is Command.Task -> runTask(command.steps, lang, voice, flags)
+            // WhatsApp and file sending take a few seconds: show the orb and narrate.
+            command is Command.SendFile || command is Command.OpenChat ||
+                (command is Command.SendMessage && command.viaWhatsApp) -> runTask(listOf(command), lang, voice, flags)
+            command is Command.ToggleFeature && command.flag == FeatureFlag.NARRATE_STEPS -> {
+                settings.set(FeatureFlag.NARRATE_STEPS, command.on)
+                feedback.say(Replies.quietMode(lang, !command.on), autoSilent = true, forceSilent = !command.on)
+            }
+            else -> perform(command, lang, flags).reply?.let { voice.say(it) }
+        }
+    }
+
+    private suspend fun runTask(steps: List<Command>, lang: Lang, voice: Voice, flags: Map<FeatureFlag, Boolean>) {
+        val control = PhoneControlService.instance
+        val animated = flags[FeatureFlag.ANIMATION] != false
+        VoiceStatus.state.value = VoiceState.WORKING
+        var lastReply: String? = null
+        try {
+            for (step in steps) {
+                val doing = describe(step, lang)
+                if (doing != null) {
+                    voice.progress(doing)
+                    control?.showTask(doing, animated)
+                }
+                val outcome = perform(step, lang, flags)
+                if (!outcome.ok) {
+                    val reason = outcome.reply ?: Replies.couldNotDoThat(lang)
+                    control?.showTask(reason, animated = false)
+                    voice.say(if (steps.size > 1) "$reason ${Replies.taskStopped(lang)}" else reason, afterNarration = true)
+                    delay(OVERLAY_LINGER_MS)
+                    return
+                }
+                lastReply = outcome.reply
+            }
+            val done = if (steps.size > 1) "${lastReply.orEmpty()} ${Replies.taskDone(lang)}".trim() else lastReply ?: Replies.taskDone(lang)
+            control?.showTask(done, animated = false)
+            voice.say(done, afterNarration = true)
+            delay(OVERLAY_LINGER_MS)
+        } finally {
+            control?.hideTask()
+        }
+    }
+
+    /** What she says before a step ("Sending xyz.pdf to Ayush"), or null for instant steps. */
+    private fun describe(step: Command, lang: Lang): String? = when (step) {
+        is Command.OpenApp -> Replies.opening(lang, step.appName.replaceFirstChar { it.uppercase() })
+        is Command.OpenChat -> step.contact?.let { Replies.openingChat(lang, displayName(it)) }
+        is Command.SendFile -> step.contact?.let { Replies.sendingFile(lang, step.fileName, displayName(it)) }
+        is Command.SendMessage -> step.contact?.let { Replies.sendingMessage(lang, displayName(it)) }
+        is Command.Call -> Replies.calling(lang, displayName(step.contact))
+        else -> null
+    }
+
+    private fun displayName(name: String) = name.split(' ').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+
+    // ---------------------------------------------------------------- actions
+
+    private suspend fun perform(command: Command, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome = when (command) {
+        is Command.OpenApp -> openApp(command.appName, lang)
+        is Command.Global -> withControl(lang) { it.global(command.action) }
+        is Command.Call -> call(command.contact, lang)
+        is Command.SendMessage -> sendMessage(command, lang)
+        is Command.OpenChat -> openChat(command.contact, lang)
+        is Command.SendFile -> sendFile(command, lang)
+        is Command.TypeText -> {
+            val control = PhoneControlService.instance
+            when {
+                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control.typeText(command.text) -> Outcome(true, Replies.typed(lang))
+                else -> Outcome(false, Replies.cannotType(lang))
+            }
+        }
+        is Command.SetAlarm -> setAlarm(command.hour, command.minute, lang)
+        is Command.SetTimer -> setTimer(command.seconds, lang)
+        is Command.Torch -> torch(command.on, lang)
+        is Command.Volume -> volume(command.change, lang)
+        is Command.SystemToggle -> systemToggle(command.target, command.on, lang)
+        is Command.TapText -> {
+            val control = PhoneControlService.instance
+            when {
+                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control.tapText(command.text) -> Outcome(true, null)
+                else -> Outcome(false, Replies.notOnScreen(lang, command.text))
+            }
+        }
+        is Command.TapNumber -> {
+            val control = PhoneControlService.instance
+            when {
+                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                !control.hasNumbers() -> Outcome(false, Replies.showNumbersFirst(lang))
+                control.tapNumber(command.number) -> Outcome(true, Replies.tapped(lang, command.number))
+                else -> Outcome(false, Replies.couldNotDoThat(lang))
+            }
+        }
+        is Command.ShowNumbers -> showNumbers(command.show, lang, flags)
+        is Command.Scroll -> withControl(lang) { it.scroll(command.direction) }
+        Command.ReadScreen -> readScreen(lang)
+        Command.ReadNotifications -> readNotifications(lang, flags)
+        Command.BatteryStatus -> battery(lang)
+        Command.TimeNow -> LocalTime.now().let { Outcome(true, Replies.timeNow(lang, it.hour, it.minute)) }
         is Command.ToggleFeature -> {
             settings.set(command.flag, command.on)
-            "${command.flag.title} ${if (command.on) "on" else "off"}."
+            Outcome(true, Replies.featureSwitched(lang, command.flag.title, command.on))
         }
-        is Command.AskBrain -> "I can't answer that yet. My brain arrives in milestone 3."
+        is Command.Task -> Outcome(false, Replies.couldNotDoThat(lang))
+        is Command.AskBrain -> Outcome(false, Replies.couldNotDoThat(lang))
     }
 
-    private fun withControl(what: String, block: (PhoneControlService) -> Boolean): String? {
-        val service = PhoneControlService.instance
-            ?: return "Please turn on phone control in Accessibility settings first."
-        return if (block(service)) null else "Sorry, I couldn't $what."
+    private fun withControl(lang: Lang, block: (PhoneControlService) -> Boolean): Outcome {
+        val service = PhoneControlService.instance ?: return Outcome(false, Replies.needPhoneControl(lang))
+        return if (block(service)) Outcome(true, null) else Outcome(false, Replies.couldNotDoThat(lang))
     }
 
-    private fun readScreen(): String {
-        val service = PhoneControlService.instance
-            ?: return "Please turn on phone control in Accessibility settings first."
-        return service.readScreen().ifBlank { "I can't find anything readable on this screen." }
+    private fun readScreen(lang: Lang): Outcome {
+        val service = PhoneControlService.instance ?: return Outcome(false, Replies.needPhoneControl(lang))
+        val text = service.readScreen()
+        return if (text.isBlank()) Outcome(false, Replies.nothingToRead(lang)) else Outcome(true, text)
     }
 
-    private data class AppEntry(val label: String, val lowercase: String, val packageName: String)
+    private fun showNumbers(show: Boolean, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome {
+        if (flags[FeatureFlag.NUMBER_OVERLAY] == false) return Outcome(false, Replies.featureOff(lang, FeatureFlag.NUMBER_OVERLAY.title))
+        val control = PhoneControlService.instance ?: return Outcome(false, Replies.needPhoneControl(lang))
+        if (!show) {
+            control.hideNumbers()
+            return Outcome(true, Replies.numbersHidden(lang))
+        }
+        val count = control.showNumbers()
+        return if (count > 0) Outcome(true, Replies.numbersShown(lang, count)) else Outcome(false, Replies.noNumbers(lang))
+    }
+
+    private fun readNotifications(lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome {
+        if (flags[FeatureFlag.READ_NOTIFICATIONS] == false) {
+            return Outcome(false, Replies.featureOff(lang, FeatureFlag.READ_NOTIFICATIONS.title))
+        }
+        val reader = NotificationReader.instance
+        if (!NotificationReader.isEnabled(context) || reader == null) {
+            startSafely(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            return Outcome(false, Replies.needNotificationAccess(lang))
+        }
+        val items = reader.recent()
+        if (items.isEmpty()) return Outcome(true, Replies.noNotifications(lang))
+        val lines = items.joinToString(" ") { Replies.notificationLine(lang, it.app, it.title, it.text) }
+        return Outcome(true, "${Replies.notificationsIntro(lang, items.size)} $lines")
+    }
+
+    private data class AppEntry(val label: String, val packageName: String)
 
     @Volatile
     private var appCache: List<AppEntry>? = null
@@ -99,111 +282,104 @@ class CommandExecutor(
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
         val apps = pm.queryIntentActivities(launcherIntent, 0)
-        return apps.map {
-            val label = it.loadLabel(pm).toString()
-            AppEntry(label, label.lowercase(), it.activityInfo.packageName)
-        }
+        return apps.map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
     }
 
-    private suspend fun openApp(name: String): String {
+    private suspend fun openApp(name: String, lang: Lang): Outcome {
         val apps = appCache ?: withContext(Dispatchers.IO) { loadApps() }.also { appCache = it }
-        val wanted = name.lowercase()
-        val best = apps
-            .map { it to matchScore(it.lowercase, wanted) }
-            .filter { it.second > 0 }
-            .maxByOrNull { it.second }
-            ?.first
-            ?: return "I couldn't find an app called $name."
+        val best = Phonetic.best(name, apps) { it.label } ?: return Outcome(false, Replies.appNotFound(lang, name))
         val launch = context.packageManager.getLaunchIntentForPackage(best.packageName)
-            ?: return "I couldn't open ${best.label}."
+            ?: return Outcome(false, Replies.cannotOpen(lang, best.label))
         context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Opening ${best.label}."
+        return Outcome(true, Replies.opening(lang, best.label))
     }
 
-    private fun matchScore(label: String, wanted: String): Int = when {
-        label == wanted -> 3
-        label.startsWith(wanted) -> 2
-        label.contains(wanted) || wanted.contains(label) -> 1
-        else -> 0
+    private suspend fun findContact(name: String?, lang: Lang): Pair<Contact?, Outcome?> {
+        if (name.isNullOrBlank()) return null to Outcome(false, Replies.whoToSend(lang))
+        if (!contacts.hasPermission()) return null to Outcome(false, Replies.needContacts(lang, name))
+        val contact = withContext(Dispatchers.IO) { contacts.find(name) }
+            ?: return null to Outcome(false, Replies.contactNotFound(lang, name))
+        return contact to null
     }
 
-    private fun call(name: String): String {
-        val number = findNumber(name)
-            ?: return if (hasPermission(Manifest.permission.READ_CONTACTS)) {
-                "I couldn't find $name in your contacts."
-            } else {
-                "I need contacts permission to find $name."
-            }
+    private suspend fun call(name: String, lang: Lang): Outcome {
+        val (contact, problem) = findContact(name, lang)
+        if (contact == null) return problem!!
         val action = if (hasPermission(Manifest.permission.CALL_PHONE)) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        context.startActivity(Intent(action, Uri.parse("tel:$number")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "Calling $name."
+        context.startActivity(Intent(action, Uri.parse("tel:${contact.number}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return Outcome(true, Replies.calling(lang, contact.name))
     }
 
-    private fun sendMessage(command: Command.SendMessage): String {
-        if (command.viaWhatsApp) return "WhatsApp messages arrive in milestone 2."
-        val number = findNumber(command.contact)
-            ?: return "I couldn't find ${command.contact} in your contacts."
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))
+    private suspend fun openChat(name: String?, lang: Lang): Outcome {
+        val (contact, problem) = findContact(name, lang)
+        if (contact == null) return problem!!
+        if (whatsApp.packageName() == null) return Outcome(false, Replies.whatsAppMissing(lang))
+        return if (whatsApp.openChat(contact)) Outcome(true, Replies.chatOpened(lang, contact.name)) else Outcome(false, Replies.whatsAppMissing(lang))
+    }
+
+    private suspend fun sendMessage(command: Command.SendMessage, lang: Lang): Outcome {
+        val (contact, problem) = findContact(command.contact, lang)
+        if (contact == null) return problem!!
+        if (command.viaWhatsApp) {
+            if (whatsApp.packageName() == null) return Outcome(false, Replies.whatsAppMissing(lang))
+            if (PhoneControlService.instance == null) return Outcome(false, Replies.needPhoneControl(lang))
+            return if (whatsApp.sendText(contact, command.text)) {
+                Outcome(true, Replies.messageSent(lang, contact.name))
+            } else {
+                Outcome(false, Replies.sendFailed(lang))
+            }
+        }
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${contact.number}"))
             .putExtra("sms_body", command.text)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return if (startSafely(intent)) {
-            "Message to ${command.contact} is ready. Say \"tap send\" to send it."
+        if (!startSafely(intent)) return Outcome(false, Replies.cannotOpenMessages(lang))
+        val control = PhoneControlService.instance ?: return Outcome(true, Replies.messageReady(lang, contact.name))
+        val sent = control.waitAndTap(SMS_SEND_LABELS, emptyList(), packagePrefix = null, timeoutMs = 5000)
+        return Outcome(true, if (sent) Replies.messageSent(lang, contact.name) else Replies.messageReady(lang, contact.name))
+    }
+
+    private suspend fun sendFile(command: Command.SendFile, lang: Lang): Outcome {
+        val (contact, problem) = findContact(command.contact, lang)
+        if (contact == null) return problem!!
+        if (whatsApp.packageName() == null) return Outcome(false, Replies.whatsAppMissing(lang))
+        if (PhoneControlService.instance == null) return Outcome(false, Replies.needPhoneControl(lang))
+        if (!files.hasAccess()) {
+            startSafely(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
+            return Outcome(false, Replies.needFileAccess(lang))
+        }
+        val file = withContext(Dispatchers.IO) { files.find(command.fileName) }
+            ?: return Outcome(false, Replies.fileNotFound(lang, command.fileName))
+        return if (whatsApp.sendFile(contact, file)) {
+            Outcome(true, Replies.fileSent(lang, file.name, contact.name))
         } else {
-            "I couldn't open messages."
+            Outcome(false, Replies.sendFailed(lang))
         }
     }
 
-    private fun findNumber(name: String): String? {
-        if (!hasPermission(Manifest.permission.READ_CONTACTS)) return null
-        context.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-            arrayOf("%$name%"),
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getString(0)
-        }
-        return null
-    }
-
-    private fun setAlarm(hour: Int, minute: Int): String {
+    private fun setAlarm(hour: Int, minute: Int, lang: Lang): Outcome {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM)
             .putExtra(AlarmClock.EXTRA_HOUR, hour)
             .putExtra(AlarmClock.EXTRA_MINUTES, minute)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val time = LocalTime.of(hour, minute).format(clock)
-        return if (startSafely(intent)) "Alarm set for $time." else "I couldn't reach the clock app."
+        return if (startSafely(intent)) Outcome(true, Replies.alarmSet(lang, hour, minute)) else Outcome(false, Replies.clockAppMissing(lang))
     }
 
-    private fun setTimer(seconds: Int): String {
+    private fun setTimer(seconds: Int, lang: Lang): Outcome {
         val intent = Intent(AlarmClock.ACTION_SET_TIMER)
             .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return if (startSafely(intent)) "Timer set for ${describe(seconds)}." else "I couldn't reach the clock app."
+        return if (startSafely(intent)) Outcome(true, Replies.timerSet(lang, seconds)) else Outcome(false, Replies.clockAppMissing(lang))
     }
 
-    private fun describe(seconds: Int): String {
-        fun part(n: Int, unit: String) = if (n > 0) "$n $unit${if (n > 1) "s" else ""}" else null
-        return listOfNotNull(
-            part(seconds / 3600, "hour"),
-            part(seconds % 3600 / 60, "minute"),
-            part(seconds % 60, "second"),
-        ).joinToString(" ")
-    }
-
-    private fun torch(on: Boolean): String {
+    private fun torch(on: Boolean, lang: Lang): Outcome {
         val cameras = context.getSystemService(CameraManager::class.java)
         val id = cameras.cameraIdList.firstOrNull {
             cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        } ?: return "I can't find a torch on this phone."
+        } ?: return Outcome(false, Replies.noTorch(lang))
         cameras.setTorchMode(id, on)
-        return if (on) "Torch on." else "Torch off."
+        return Outcome(true, Replies.torch(lang, on))
     }
 
-    private fun volume(change: VolumeChange): String? {
+    private fun volume(change: VolumeChange, lang: Lang): Outcome {
         val audio = context.getSystemService(AudioManager::class.java)
         val direction = when (change) {
             VolumeChange.UP -> AudioManager.ADJUST_RAISE
@@ -211,51 +387,77 @@ class CommandExecutor(
             VolumeChange.MUTE -> AudioManager.ADJUST_MUTE
         }
         audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
-        return if (change == VolumeChange.MUTE) "Muted. I'll stay quiet and buzz instead." else null
+        return Outcome(true, if (change == VolumeChange.MUTE) Replies.muted(lang) else null)
     }
 
-    private fun systemToggle(target: SystemTarget, on: Boolean): String = when (target) {
-        SystemTarget.DO_NOT_DISTURB, SystemTarget.SILENT -> quietMode(target, on)
-        SystemTarget.WIFI -> openPanel(Settings.Panel.ACTION_WIFI, "Wi-Fi")
-        SystemTarget.MOBILE_DATA, SystemTarget.AIRPLANE_MODE ->
-            openPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, "internet")
-        SystemTarget.BLUETOOTH -> openPanel(Settings.ACTION_BLUETOOTH_SETTINGS, "Bluetooth")
-        SystemTarget.HOTSPOT -> "Hotspot switching arrives with Power mode in milestone 2."
+    private fun systemToggle(target: SystemTarget, on: Boolean, lang: Lang): Outcome = when (target) {
+        SystemTarget.DO_NOT_DISTURB, SystemTarget.SILENT -> quietMode(target, on, lang)
+        SystemTarget.WIFI -> openPanel(Settings.Panel.ACTION_WIFI, "Wi-Fi", lang)
+        SystemTarget.MOBILE_DATA, SystemTarget.AIRPLANE_MODE -> openPanel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, "Internet", lang)
+        SystemTarget.BLUETOOTH -> openPanel(Settings.ACTION_BLUETOOTH_SETTINGS, "Bluetooth", lang)
+        SystemTarget.HOTSPOT -> Outcome(false, Replies.hotspotLater(lang))
     }
 
-    private fun openPanel(action: String, name: String): String =
-        if (startSafely(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
-            "Opened the $name panel. One-command switching comes with Power mode in milestone 2."
-        } else {
-            "I couldn't open $name settings."
-        }
+    private fun openPanel(action: String, name: String, lang: Lang): Outcome =
+        if (startSafely(Intent(action))) Outcome(true, Replies.panelOpened(lang, name)) else Outcome(false, Replies.cannotOpenSettings(lang, name))
 
-    private fun quietMode(target: SystemTarget, on: Boolean): String {
+    private fun quietMode(target: SystemTarget, on: Boolean, lang: Lang): Outcome {
         val notifications = context.getSystemService(NotificationManager::class.java)
         if (!notifications.isNotificationPolicyAccessGranted) {
-            startSafely(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return "Please allow Do Not Disturb access for me, then ask again."
+            startSafely(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            return Outcome(false, Replies.needDndAccess(lang))
         }
         if (target == SystemTarget.SILENT) {
             val audio = context.getSystemService(AudioManager::class.java)
             audio.ringerMode = if (on) AudioManager.RINGER_MODE_SILENT else AudioManager.RINGER_MODE_NORMAL
-            return if (on) "Phone is on silent." else "Ringer is back on."
+            return Outcome(true, Replies.silent(lang, on))
         }
         notifications.setInterruptionFilter(
             if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL,
         )
-        return if (on) "Do Not Disturb on." else "Do Not Disturb off."
+        return Outcome(true, Replies.dnd(lang, on))
     }
 
-    private fun battery(): String {
+    private fun battery(lang: Lang): Outcome {
         val manager = context.getSystemService(BatteryManager::class.java)
         val percent = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val charging = if (manager.isCharging) ", charging" else ""
-        return "Battery is at $percent percent$charging."
+        return Outcome(true, Replies.battery(lang, percent, manager.isCharging))
+    }
+
+    // ---------------------------------------------------------------- brain
+
+    private suspend fun brainReply(question: String, lang: Lang, voice: Voice, brainOn: Boolean) {
+        if (!brainOn) {
+            voice.say(Replies.brainOff(lang))
+            return
+        }
+        if (!brain.isInstalled()) {
+            voice.say(Replies.brainMissing(lang))
+            return
+        }
+        VoiceStatus.state.value = VoiceState.THINKING
+        if (!brain.isLoaded()) voice.progress(Replies.brainLoading(lang))
+        val stream = feedback.stream(autoSilent = voice.autoSilent, forceSilent = voice.quiet, afterNarration = !brain.isLoaded())
+        try {
+            brain.answer(question).collect { piece ->
+                VoiceStatus.state.value = VoiceState.SPEAKING
+                stream.add(piece)
+            }
+            stream.finish()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            voice.say(Replies.brainError(lang))
+        }
+    }
+
+    private fun looksLikeTask(text: String): Boolean {
+        val words = CommandRouter.normalize(text).split(' ')
+        return words.count { it in ACTION_WORDS } >= 2
     }
 
     private fun startSafely(intent: Intent): Boolean = try {
-        context.startActivity(intent)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     } catch (e: ActivityNotFoundException) {
         false
@@ -263,4 +465,13 @@ class CommandExecutor(
 
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private companion object {
+        const val OVERLAY_LINGER_MS = 1500L
+        val SMS_SEND_LABELS = listOf("Send", "Send SMS", "Send message", "भेजें")
+        val ACTION_WORDS = setOf(
+            "open", "kholo", "send", "bhejo", "bhej", "call", "write", "likho", "type", "tap", "click",
+            "set", "lagao", "scroll", "message", "whatsapp", "file", "chat", "alarm", "timer",
+        )
+    }
 }

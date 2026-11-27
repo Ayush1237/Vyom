@@ -28,7 +28,7 @@ class CommandRouterTest {
             router.route("Rahul ko WhatsApp karo ki main late hoon"),
         )
         assertEquals(
-            Command.SendMessage("mom", "i will be home by 8", false),
+            Command.SendMessage("mom", "I will be home by 8", false),
             router.route("Send a message to Mom saying I will be home by 8"),
         )
     }
