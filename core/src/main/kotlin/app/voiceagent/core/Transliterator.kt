@@ -29,10 +29,10 @@ object Transliterator {
         return out.toString()
     }
 
-    private class Unit(val latin: String, val isConsonant: Boolean, var vowel: String?, var halant: Boolean, var nasal: Boolean)
+    private class Piece(val latin: String, val isConsonant: Boolean, var vowel: String?, var halant: Boolean, var nasal: Boolean)
 
     private fun word(w: String): String {
-        val units = mutableListOf<Unit>()
+        val units = mutableListOf<Piece>()
         var i = 0
         while (i < w.length) {
             val c = w[i]
@@ -44,14 +44,14 @@ object Transliterator {
                         latin = NUKTA_FORMS[c] ?: latin
                         i++
                     }
-                    units += Unit(latin, isConsonant = true, vowel = null, halant = false, nasal = false)
+                    units += Piece(latin, isConsonant = true, vowel = null, halant = false, nasal = false)
                 }
                 c in MATRAS -> units.lastOrNull()?.takeIf { it.isConsonant }?.vowel = MATRAS.getValue(c)
                 c == HALANT -> units.lastOrNull()?.halant = true
                 c == ANUSVARA || c == CHANDRABINDU -> units.lastOrNull()?.nasal = true
-                c == VISARGA -> units += Unit("h", isConsonant = false, vowel = null, halant = false, nasal = false)
-                c in VOWELS -> units += Unit(VOWELS.getValue(c), isConsonant = false, vowel = null, halant = false, nasal = false)
-                c == OM -> units += Unit("om", isConsonant = false, vowel = null, halant = false, nasal = false)
+                c == VISARGA -> units += Piece("h", isConsonant = false, vowel = null, halant = false, nasal = false)
+                c in VOWELS -> units += Piece(VOWELS.getValue(c), isConsonant = false, vowel = null, halant = false, nasal = false)
+                c == OM -> units += Piece("om", isConsonant = false, vowel = null, halant = false, nasal = false)
             }
             i++
         }
@@ -72,7 +72,7 @@ object Transliterator {
     }
 
     /** Hindi schwa deletion, simplified: "kitani" -> "kitni", "minat" stays, final "a" drops. */
-    private fun keepsInherentA(units: List<Unit>, index: Int): Boolean {
+    private fun keepsInherentA(units: List<Piece>, index: Int): Boolean {
         if (units.size == 1) return true
         if (units[index].nasal) return true
         val isLast = index == units.lastIndex
@@ -120,7 +120,8 @@ object Transliterator {
 
     /** Precomposed letters with a nukta dot. */
     private val NUKTA_CONSONANTS = mapOf(
-        'क़' to "k", 'ख़' to "kh", 'ग़' to "g", 'ज़' to "z", 'ड़' to "d", 'ढ़' to "dh", 'फ़' to "f", 'य़' to "y",
+        '\u0958' to "k", '\u0959' to "kh", '\u095A' to "g", '\u095B' to "z",
+        '\u095C' to "d", '\u095D' to "dh", '\u095E' to "f", '\u095F' to "y",
     )
 
     /** Letter followed by a separate nukta dot. */
