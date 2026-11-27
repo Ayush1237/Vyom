@@ -2,6 +2,12 @@
 
 Newest first.
 
+## 0.2.1 – 2026-11-27
+
+- Test builds are now signed with one fixed key, so each new APK installs over the previous one
+  instead of failing with "App not installed".
+- Build actions updated to current versions.
+
 ## 0.2.0-m1 – 2026-11-23
 
 - **Voice loop:** talk by holding volume-down (short press still lowers volume), the Talk button

@@ -12,6 +12,7 @@ captures/
 *.aab
 *.jks
 *.keystore
+!app/debug.keystore
 keystore.properties
 # Large model and language files are downloaded as packs, never committed
 models/

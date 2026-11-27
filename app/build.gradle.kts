@@ -19,6 +19,17 @@ android {
         versionName = "0.2.0-m1"
     }
 
+    // One fixed test key, so every cloud build installs over the previous one.
+    // Test builds only: Play Store releases will use a private key kept out of this repo.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
