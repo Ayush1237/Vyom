@@ -112,7 +112,8 @@ class MainActivity : ComponentActivity(), UiActions {
                 }
 
                 val tick = resumeTick
-                val setup = remember(tick, flags) { setupItems() }
+                val brainReady = brain == ModelState.Ready
+                val setup = remember(tick, flags, brainReady, voices.size) { setupItems(brainReady) }
                 AppRoot(
                     ui = UiState(
                         flags = flags,
@@ -139,7 +140,7 @@ class MainActivity : ComponentActivity(), UiActions {
         resumeTick++
     }
 
-    private fun setupItems(): List<SetupItem> = listOf(
+    private fun setupItems(brainReady: Boolean): List<SetupItem> = listOf(
         SetupItem(
             "Microphone and contacts",
             "To hear you and find people to call or message",
@@ -167,9 +168,10 @@ class MainActivity : ComponentActivity(), UiActions {
         ) { open(Intent("com.android.settings.TTS_SETTINGS")) },
         SetupItem(
             "Offline brain",
-            "Open the Brain tab to download it (about ${ModelStore.MODEL.sizeGb} GB)",
-            models.isReady(),
-        ) { downloadBrain(mobileDataOk = false) },
+            "Download it in the Brain tab (about ${ModelStore.MODEL.sizeGb} GB)",
+            brainReady,
+            goToBrain = true,
+        ),
     )
 
     // ---------------------------------------------------------------- UiActions

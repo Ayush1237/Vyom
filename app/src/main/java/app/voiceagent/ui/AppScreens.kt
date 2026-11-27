@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,7 +53,14 @@ import app.voiceagent.core.FeatureFlag
 import app.voiceagent.core.FeatureGroup
 import app.voiceagent.status.VoiceState
 
-data class SetupItem(val title: String, val why: String, val done: Boolean, val fix: () -> Unit)
+/** One row of the setup checklist. [goToBrain] rows open the Brain tab instead of running [fix]. */
+data class SetupItem(
+    val title: String,
+    val why: String,
+    val done: Boolean,
+    val goToBrain: Boolean = false,
+    val fix: () -> Unit = {},
+)
 
 data class VoiceChoice(val name: String, val label: String, val isHindi: Boolean)
 
@@ -103,7 +111,7 @@ fun AppRoot(ui: UiState, actions: UiActions) {
     ) { padding ->
         Column(Modifier.padding(padding)) {
             when (tab) {
-                0 -> HomeTab(ui, actions)
+                0 -> HomeTab(ui, actions, openBrainTab = { tab = 1 })
                 1 -> BrainTab(ui, actions)
                 else -> SettingsTab(ui, actions)
             }
@@ -116,7 +124,7 @@ private val TABS = listOf("🏠" to "Home", "🧠" to "Brain & voice", "⚙️" 
 // ------------------------------------------------------------------ Home
 
 @Composable
-private fun HomeTab(ui: UiState, actions: UiActions) {
+private fun HomeTab(ui: UiState, actions: UiActions, openBrainTab: () -> Unit) {
     var command by rememberSaveable { mutableStateOf("") }
     val on = ui.flags[FeatureFlag.MASTER] == true
     val pending = ui.setup.filterNot { it.done }
@@ -249,7 +257,9 @@ private fun HomeTab(ui: UiState, actions: UiActions) {
                                     Text(item.title, style = MaterialTheme.typography.bodyLarge)
                                     Text(item.why, style = MaterialTheme.typography.bodySmall)
                                 }
-                                TextButton(onClick = item.fix) { Text("Turn on") }
+                                TextButton(onClick = { if (item.goToBrain) openBrainTab() else item.fix() }) {
+                                    Text(if (item.goToBrain) "Open" else "Turn on")
+                                }
                             }
                         }
                     }
@@ -270,13 +280,29 @@ private fun statusLine(state: VoiceState): String = when (state) {
 }
 
 private val EXAMPLES = listOf(
-    "Torch on", "Battery kitni hai", "YouTube kholo", "Numbers dikhao", "Notifications padho", "5 minute ka timer lagao",
+    "Torch on", "Battery kitni hai", "YouTube kholo", "Bharat ki rajdhani kya hai?", "Numbers dikhao",
+    "Notifications padho", "5 minute ka timer lagao",
 )
 
 // ------------------------------------------------------------------ Brain & voice
 
 @Composable
 private fun BrainTab(ui: UiState, actions: UiActions) {
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete the offline brain?") },
+            text = { Text("She won't be able to answer questions until you download it again (about ${ui.brainSizeGb} GB).") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    actions.deleteBrain()
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep") } },
+        )
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -295,7 +321,7 @@ private fun BrainTab(ui: UiState, actions: UiActions) {
                     when (val brain = ui.brain) {
                         ModelState.Ready -> {
                             Text("Ready ✓", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                            OutlinedButton(onClick = actions::deleteBrain) { Text("Delete brain (free ${ui.brainSizeGb} GB)") }
+                            OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete brain (free ${ui.brainSizeGb} GB)") }
                         }
                         is ModelState.Downloading -> {
                             Text(

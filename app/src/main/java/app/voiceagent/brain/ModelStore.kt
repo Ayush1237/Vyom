@@ -60,8 +60,15 @@ class ModelStore(context: Context) {
         return ModelState.Missing
     }
 
-    /** Starts the download. [mobileDataOk] = false waits for Wi-Fi. */
+    /**
+     * Starts the download. [mobileDataOk] = false waits for Wi-Fi.
+     * Does nothing if the brain is already downloaded or downloading, so it can never wipe a finished brain.
+     */
     fun download(mobileDataOk: Boolean) {
+        when (state()) {
+            ModelState.Ready, is ModelState.Downloading -> return
+            else -> Unit
+        }
         cancel()
         file.delete()
         val request = DownloadManager.Request(Uri.parse(MODEL.url))
@@ -74,14 +81,18 @@ class ModelStore(context: Context) {
         prefs.edit { putLong(KEY_ID, downloads.enqueue(request)) }
     }
 
+    /** Stops a download in progress. A finished brain is never touched. */
     fun cancel() {
         val id = prefs.getLong(KEY_ID, -1L)
-        if (id != -1L) downloads.remove(id)
+        if (id != -1L && state() is ModelState.Downloading) downloads.remove(id)
         forget()
     }
 
+    /** Removes the brain (only when the user confirms Delete). */
     fun delete() {
-        cancel()
+        val id = prefs.getLong(KEY_ID, -1L)
+        if (id != -1L) downloads.remove(id)
+        forget()
         file.delete()
     }
 

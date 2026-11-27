@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 0.3.1 – 2026-11-27
+
+- Fixed: the setup list kept showing "Offline brain" after the download finished.
+- Fixed: tapping it there deleted the downloaded brain and started downloading again.
+  The row now just opens the Brain tab, and a finished brain is never deleted or re-downloaded.
+- Deleting the brain now asks for confirmation first.
+- Added a sample question chip to try the brain.
+
 ## 0.3.0 – 2026-11-27
 
 - **Hindi:** understands Hindi (Devanagari), Hinglish and English. Listens with the Hindi
