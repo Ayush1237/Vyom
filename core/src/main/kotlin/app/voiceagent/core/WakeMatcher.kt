@@ -28,6 +28,7 @@ object WakeMatcher {
      * The first target heard in [heard], or null. Only the last few words are checked: the
      * listener's running text keeps growing while someone talks, and the wake phrase is always new.
      */
+    @JvmName("matchTargets")
     fun match(heard: String, targets: List<Target>): String? {
         if (targets.isEmpty()) return null
         val words = words(heard).takeLast(TAIL_WORDS)
