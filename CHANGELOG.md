@@ -2,6 +2,36 @@
 
 Newest first.
 
+## 0.4.1 – 2026-11-28
+
+Vyom now works around other apps by herself, so nothing needs switching on and off.
+
+- **Payment, UPI and bank apps work again.** They refuse to run while any screen-control app is on
+  (to stop fraud), so Vyom now switches her phone control off by herself while PhonePe, Google Pay,
+  Paytm, BHIM, bank, trading, wallet or Aadhaar apps are open, and hides her overlays. UPI apps on the
+  phone are found automatically; more can be added or removed in Safety › Payment and bank apps.
+  She comes back by herself after two one-time steps (Usage access + one adb command), or with the
+  volume-key accessibility shortcut, or by saying "control chalu karo".
+- **Calls:** the wake word rests and she never talks over a phone, WhatsApp or video call; a ringing
+  call or an alarm cuts her off at once, and she doesn't start listening again by herself.
+- **Other apps using the microphone** (voice notes, video, voice typing, other assistants) get it:
+  the wake word rests until they finish.
+- **Music and videos pause** while she listens and talks, and carry on afterwards.
+- **Volume-down** works as a normal volume key while music or a video plays, during calls and in the
+  camera; holding it talks to Vyom everywhere else.
+- **Lock screen:** commands that need the screen now say "please unlock first" instead of failing.
+- **Battery:** the wake word rests in Battery Saver or below 10% when not charging (volume key and
+  Talk still work). Switch: "Rest the wake word in Battery Saver or below 10%".
+- **After a restart** Android may not let an app use the microphone until the user taps something;
+  Vyom now shows a "Tap to start Vyom" notification instead of failing or crashing.
+- **Faster, lighter:** phone control now only listens for app changes instead of every scroll and
+  animation in every app; the wake word checks only the last few words heard and skips repeats;
+  download checks slow down once everything is downloaded.
+- **Problem report:** crashes and serious errors are kept on the phone (no personal data) and can be
+  shared from Settings › Something not working?
+- New switches: "Step aside during calls, recordings and music", "Rest the wake word…",
+  "Step aside in payment and bank apps" (all on).
+
 ## 0.4.0 – 2026-11-27
 
 - **Her name is Vyom.** New app name, logo and launcher icon, and a new violet interface: glowing

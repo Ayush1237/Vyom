@@ -35,10 +35,18 @@ class WakeWordEngine(
     private var wanted = false
 
     @Volatile
-    var wakePhrases: List<String> = WakeMatcher.DEFAULT_WAKE
+    private var wakeTargets = WakeMatcher.compile(WakeMatcher.DEFAULT_WAKE)
 
     @Volatile
-    var sosPhrases: List<String> = WakeMatcher.DEFAULT_SOS
+    private var sosTargets = WakeMatcher.compile(WakeMatcher.DEFAULT_SOS)
+
+    /** The text heard last time, so a repeated partial result is not checked twice. */
+    private var lastHeard = ""
+
+    fun setPhrases(wake: List<String>, sos: List<String>) {
+        wakeTargets = WakeMatcher.compile(wake)
+        sosTargets = WakeMatcher.compile(sos)
+    }
 
     val isRunning: Boolean get() = service != null
 
@@ -125,13 +133,14 @@ class WakeWordEngine(
         } catch (e: Exception) {
             return
         }
-        if (heard.isBlank()) return
-        WakeMatcher.match(heard, sosPhrases)?.let { phrase ->
+        if (heard.isBlank() || heard == lastHeard) return
+        lastHeard = if (field == "partial") heard else ""
+        WakeMatcher.match(heard, sosTargets)?.let { phrase ->
             stop()
             onSos(phrase)
             return
         }
-        WakeMatcher.match(heard, wakePhrases)?.let { phrase ->
+        WakeMatcher.match(heard, wakeTargets)?.let { phrase ->
             stop()
             onWake(phrase)
         }

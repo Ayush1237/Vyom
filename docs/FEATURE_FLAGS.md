@@ -8,6 +8,8 @@ Generated from `core/.../FeatureFlag.kt`. Every feature can be switched in Setti
 | Vyom | `master` | Voice | Off | M0 |  |
 | Wake word ("Hey Vyom") | `wake_word` | Voice | On | M1 |  |
 | Hold volume-down to talk | `volume_key_trigger` | Voice | On | M1 |  |
+| Step aside during calls, recordings and music | `smart_pause` | Voice | On | M1 |  |
+| Rest the wake word in Battery Saver or below 10% | `save_battery` | Voice | On | M1 |  |
 | Human-like listening | `human_listening` | Voice | On | M1 |  |
 | Stay quiet when volume is off | `auto_silent` | Voice | On | M1 |  |
 | Speak while working | `narrate_steps` | Voice | On | M2 |  |
@@ -21,6 +23,7 @@ Generated from `core/.../FeatureFlag.kt`. Every feature can be switched in Setti
 | Describe surroundings | `scene_description` | Brain and vision | On | M3 |  |
 | Identify currency notes | `currency` | Brain and vision | Off | M3 | Yes |
 | Emergency SOS | `sos` | Safety | On | M5 |  |
+| Step aside in payment and banking apps | `payment_safe` | Safety | On | M5 |  |
 | Screen curtain | `screen_curtain` | Safety | On | M5 |  |
 | Voice unlock | `voice_unlock` | Safety | Off | M5 | Yes |
 | Someone-watching alert | `watch_alert` | Safety | Off | M5 | Yes |

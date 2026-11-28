@@ -190,6 +190,29 @@ object Replies {
     fun needBrainForScene(lang: Lang) =
         pick(lang, "To describe what's around you, please download my brain first.", "आसपास बताने के लिए पहले मेरा दिमाग डाउनलोड कीजिए।")
 
+    // ---- Stepping aside for other apps ----
+
+    fun paymentPaused(lang: Lang, app: String, autoResume: Boolean) = when {
+        autoResume -> pick(lang, "$app is open, so I've paused phone control. I'll be back when you leave it.", "$app खुला है, इसलिए मैंने फ़ोन कंट्रोल रोक दिया। आप इससे निकलेंगे तो मैं वापस आ जाऊँगी।")
+        else -> pick(
+            lang,
+            "$app is open, so I've paused phone control. When you're done, hold both volume keys for 3 seconds or say \"control chalu karo\".",
+            "$app खुला है, इसलिए मैंने फ़ोन कंट्रोल रोक दिया। काम हो जाए तो दोनों वॉल्यूम बटन 3 सेकंड दबाइए, या बोलिए कंट्रोल चालू करो।",
+        )
+    }
+    fun controlPaused(lang: Lang) = pick(
+        lang,
+        "Phone control is paused for a payment app. Say \"control chalu karo\" when you're done.",
+        "पेमेंट ऐप की वजह से फ़ोन कंट्रोल रुका है। काम हो जाए तो बोलिए, कंट्रोल चालू करो।",
+    )
+    fun controlResumed(lang: Lang) = pick(lang, "Phone control is back on.", "फ़ोन कंट्रोल वापस चालू है।")
+    fun controlAlreadyOn(lang: Lang) = pick(lang, "Phone control is already on.", "फ़ोन कंट्रोल पहले से चालू है।")
+    fun controlOpenSettings(lang: Lang) =
+        pick(lang, "I've opened the setting. Turn on Vyom there.", "सेटिंग खोल दी है। वहाँ Vyom को चालू कर दीजिए।")
+    fun stillInPaymentApp(lang: Lang) =
+        pick(lang, "You're still in a payment app, so I'll wait until you leave it.", "आप अभी पेमेंट ऐप में हैं, निकलते ही मैं वापस आ जाऊँगी।")
+    fun unlockFirst(lang: Lang) = pick(lang, "Your phone is locked. Please unlock it first.", "फ़ोन लॉक है। पहले अनलॉक कर दीजिए।")
+
     // ---- Care ----
 
     /** Said whenever someone sounds like they might hurt themselves, even without the brain. */

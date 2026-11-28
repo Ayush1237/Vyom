@@ -20,6 +20,7 @@ class CommandRouter {
     // Order matters: specific rules first, open-app last.
     private val rules: List<(Normalized) -> Command?> = listOf(
         ::sos,
+        ::resumeControl,
         ::memory,
         ::curtain,
         ::camera,
@@ -66,6 +67,9 @@ class CommandRouter {
         FORGET_HI.matchEntire(t)?.let { return Command.Forget(n.original(it.groups[1]!!.range)) }
         return null
     }
+
+    private fun resumeControl(n: Normalized): Command? =
+        if (hasShort(n.text, *RESUME_CONTROL)) Command.ResumeControl else null
 
     private fun curtain(n: Normalized): Command? = when {
         hasShort(n.text, "parda hatao", "curtain off", "screen curtain off", "screen dikhao", "screen wapas lao") -> Command.ScreenCurtain(false)
@@ -432,6 +436,12 @@ class CommandRouter {
         val FILE_EXTENSIONS = setOf(
             "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "zip", "rar", "apk",
             "jpg", "jpeg", "png", "webp", "gif", "heic", "mp4", "mkv", "mov", "mp3", "m4a", "wav", "aac", "opus",
+        )
+
+        private val RESUME_CONTROL = arrayOf(
+            "control chalu karo", "control on karo", "control wapas chalu karo", "control vapas chalu karo",
+            "phone control on", "phone control chalu karo", "resume control", "turn phone control on",
+            "turn on phone control", "control back on", "wapas chalu ho jao", "vapas chalu ho jao",
         )
 
         private val SOS_EXACT = setOf("sos", "bachao", "emergency")

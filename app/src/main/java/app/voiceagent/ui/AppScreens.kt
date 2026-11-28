@@ -77,6 +77,7 @@ import app.voiceagent.R
 import app.voiceagent.brain.ModelState
 import app.voiceagent.core.FeatureFlag
 import app.voiceagent.core.FeatureGroup
+import app.voiceagent.safety.PaymentGuard
 import app.voiceagent.settings.TrustedContact
 import app.voiceagent.status.VoiceState
 import app.voiceagent.wake.WakeModelState
@@ -91,6 +92,9 @@ data class SetupItem(
 )
 
 data class VoiceChoice(val name: String, val label: String, val isHindi: Boolean)
+
+/** An installed app, for the payment apps list. */
+data class AppChoice(val pkg: String, val label: String)
 
 /** Everything the screens show. */
 data class UiState(
@@ -113,6 +117,13 @@ data class UiState(
     val memories: List<String>,
     val passkeySet: Boolean,
     val unlocked: Boolean,
+    /** Payment and bank apps Vyom steps aside for (installed ones). */
+    val paymentApps: List<AppChoice>,
+    /** Other installed apps the owner could add to that list (loaded when asked). */
+    val otherApps: List<AppChoice>,
+    val usageAccess: Boolean,
+    val autoResumeGranted: Boolean,
+    val hasProblemReport: Boolean,
 )
 
 /** What the screens can ask for. Methods returning String? return an error message, or null when it worked. */
@@ -137,11 +148,19 @@ interface UiActions {
     fun removeSosContact(contact: TrustedContact)
     fun forgetMemory(fact: String)
     fun forgetAllMemories()
+    fun addPaymentApp(pkg: String)
+    fun removePaymentApp(pkg: String)
+    fun loadOtherApps()
+    fun openUsageAccess()
+    fun copyAdbCommand()
+    fun openVyomShortcut()
+    fun shareProblemReport()
+    fun clearProblemReport()
 }
 
 private data class Tab(val emoji: String, val label: String)
 
-private val TABS = listOf(Tab("🏠", "Home"), Tab("🧠", "Brain & voice"), Tab("🛡️", "Wake & SOS"), Tab("⚙️", "Settings"))
+private val TABS = listOf(Tab("🏠", "Home"), Tab("🧠", "Brain & voice"), Tab("🛡️", "Safety"), Tab("⚙️", "Settings"))
 
 const val TAB_BRAIN = 1
 const val TAB_SAFETY = 2
@@ -661,7 +680,7 @@ private fun SafetyTab(ui: UiState, actions: UiActions) {
         )
     }
     Screen {
-        item { PageTitle("Wake & SOS", "Only the owner can change these") }
+        item { PageTitle("Safety", "Wake words, SOS, payment apps and memories") }
 
         item { OwnerCard(ui, actions) }
 
@@ -710,6 +729,8 @@ private fun SafetyTab(ui: UiState, actions: UiActions) {
                 }
             }
         }
+
+        item { PaymentAppsCard(ui, actions) }
 
         item {
             VCard {
@@ -807,6 +828,105 @@ private fun AddRow(label: String, enabled: Boolean, add: (String) -> String?) {
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PaymentAppsCard(ui: UiState, actions: UiActions) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    if (picking) AppPicker(ui.otherApps, onPick = { actions.addPaymentApp(it) }, onClose = { picking = false })
+    val autoReady = ui.usageAccess && ui.autoResumeGranted
+    VCard {
+        CardTitle("Payment and bank apps", "💳")
+        Hint(
+            "UPI, payment and bank apps refuse to work while a screen-control app is on, to stop fraud. Vyom " +
+                "switches her phone control off by herself while one of these is open, so they work normally. " +
+                "Voice, calls, messages and questions keep working.",
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ui.paymentApps.forEach { app -> Pill(app.label, onRemove = { actions.removePaymentApp(app.pkg) }) {} }
+        }
+        if (ui.paymentApps.isEmpty()) Hint("No payment apps found yet.")
+        OutlinedButton(
+            onClick = {
+                actions.loadOtherApps()
+                picking = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Add another app (e.g. trading, wallet)") }
+
+        Spacer(Modifier.height(4.dp))
+        Text("Coming back afterwards", style = MaterialTheme.typography.labelLarge, color = VyomColors.Lavender)
+        if (autoReady) {
+            Text("Automatic ✓ · she comes back as soon as you leave the app", color = VyomColors.Good)
+        } else {
+            Hint("Two one-time steps let her come back by herself:")
+            SetupStep("1. Allow usage access (to know which app is open)", ui.usageAccess) { actions.openUsageAccess() }
+            SetupStep("2. One command from a computer (USB debugging on)", ui.autoResumeGranted, buttonText = "Copy") { actions.copyAdbCommand() }
+            if (!ui.autoResumeGranted) {
+                Text(
+                    PaymentGuard.ADB_COMMAND,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VyomColors.Pink,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(VyomColors.Deep)
+                        .padding(10.dp),
+                )
+            }
+            Hint("Until then: hold both volume keys for 3 seconds after paying, or say \"control chalu karo\". Set the shortcut once:")
+            OutlinedButton(onClick = actions::openVyomShortcut, modifier = Modifier.fillMaxWidth()) { Text("Set up the volume-key shortcut") }
+        }
+    }
+}
+
+@Composable
+private fun SetupStep(text: String, done: Boolean, buttonText: String = "Open", onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 52.dp)) {
+        Text(text + if (done) "  ✓" else "", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (!done) TextButton(onClick = onClick) { Text(buttonText, color = VyomColors.Lavender) }
+    }
+}
+
+@Composable
+private fun AppPicker(apps: List<AppChoice>, onPick: (String) -> Unit, onClose: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Step aside in which app?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Search apps") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val shown = apps.filter { query.isBlank() || it.label.contains(query.trim(), ignoreCase = true) }
+                if (apps.isEmpty()) Hint("Loading apps…")
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(shown, key = { it.pkg }) { app ->
+                        Text(
+                            app.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) {
+                                    onPick(app.pkg)
+                                    onClose()
+                                }
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        containerColor = VyomColors.CardHigh,
+    )
+}
+
 // ------------------------------------------------------------------ Settings
 
 @Composable
@@ -814,6 +934,19 @@ private fun SettingsTab(ui: UiState, actions: UiActions) {
     Screen {
         item { PageTitle("Settings", "Switch any feature on or off, also by voice") }
         item { Hint("Say for example \"animations off\" or \"bina bole kaam karo\".") }
+        item {
+            VCard {
+                CardTitle("Works around other apps by herself", "🤝")
+                Hint(
+                    "Nothing to switch on and off: during calls she stays quiet and stops listening for her wake word; " +
+                        "when another app records (voice notes, videos, voice typing) she lets it have the microphone; " +
+                        "music pauses while she talks and comes back after; a ringing call or alarm cuts her off; " +
+                        "holding volume-down changes the volume as usual while music plays, in calls and in the camera; " +
+                        "on the lock screen she asks you to unlock instead of failing; on low battery the wake word rests " +
+                        "(volume key still works); and she steps aside in payment and bank apps.",
+                )
+            }
+        }
         FeatureGroup.entries.forEach { group ->
             val flags = FeatureFlag.entries.filter { it.group == group && it != FeatureFlag.MASTER }
             if (flags.isNotEmpty()) {
@@ -826,8 +959,18 @@ private fun SettingsTab(ui: UiState, actions: UiActions) {
             }
         }
         item {
+            VCard {
+                CardTitle("Something not working?", "🛠️")
+                Hint("Vyom keeps a short problem report on this phone (no messages or contacts). Share it to get it fixed.")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    GlowButton("Share problem report", Modifier.weight(1f)) { actions.shareProblemReport() }
+                    if (ui.hasProblemReport) OutlinedButton(onClick = actions::clearProblemReport) { Text("Clear") }
+                }
+            }
+        }
+        item {
             Text(
-                "Vyom 0.4.0 · private by design: your voice, memories and files stay on this phone.",
+                "Vyom 0.4.1 · private by design: your voice, memories and files stay on this phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = VyomColors.Muted,
                 textAlign = TextAlign.Center,

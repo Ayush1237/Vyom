@@ -42,3 +42,12 @@ Known commands must go from end of speech to action in under 0.5 s. Only open qu
 Only one listener uses the microphone at a time. The wake word listener runs while Vyom is idle; the
 moment she is triggered it lets go, the command recognizer listens, and the wake word listener resumes
 when she is idle again.
+
+## Stepping aside for other apps
+
+`SituationMonitor` (calls via audio mode, other recordings via the recording callback, battery) feeds
+`SituationPolicy` in core, which decides when the wake word rests and when she stays quiet.
+`FocusKeeper` holds transient audio focus while she is busy, so music pauses and a ringing call
+interrupts her. `PhoneControlService` receives only window changes: when a payment app opens it hides
+its overlays and calls `disableSelf()`; `AssistantService` watches the app on screen (Usage access) and
+`PaymentGuard.resume()` re-enables the service once the app is left.

@@ -7,34 +7,50 @@ package app.voiceagent.core
  */
 object WakeMatcher {
 
-    /** The first of [phrases] heard at the end of [heard], or null. */
-    fun match(heard: String, phrases: List<String>): String? {
-        val words = CommandRouter.normalize(heard).split(' ').filter { it.isNotEmpty() }
+    /** A wake or SOS phrase prepared once, so checking what the listener hears stays cheap. */
+    class Target internal constructor(val phrase: String, internal val words: List<String>, internal val key: String) {
+        internal val joined = words.joinToString("")
+        internal val spaced = words.joinToString(" ")
+        internal val firstKey = Phonetic.key(words.first()).firstOrNull()
+    }
+
+    /** Prepares [phrases]; unusable (too short) phrases are dropped. */
+    fun compile(phrases: List<String>): List<Target> = phrases.mapNotNull { phrase ->
+        val words = words(phrase)
+        val key = if (words.isEmpty()) "" else Phonetic.key(words.joinToString(""))
+        if (key.length < MIN_KEY) null else Target(phrase, words, key)
+    }
+
+    /** The first of [phrases] heard in [heard], or null. */
+    fun match(heard: String, phrases: List<String>): String? = match(heard, compile(phrases))
+
+    /**
+     * The first target heard in [heard], or null. Only the last few words are checked: the
+     * listener's running text keeps growing while someone talks, and the wake phrase is always new.
+     */
+    fun match(heard: String, targets: List<Target>): String? {
+        if (targets.isEmpty()) return null
+        val words = words(heard).takeLast(TAIL_WORDS)
         if (words.isEmpty()) return null
-        for (phrase in phrases) {
-            val target = CommandRouter.normalize(phrase).split(' ').filter { it.isNotEmpty() }
-            if (target.isEmpty()) continue
-            val targetKey = Phonetic.key(target.joinToString(""))
-            if (targetKey.length < MIN_KEY) continue
-            for (size in maxOf(1, target.size - 1)..target.size + 1) {
+        for (target in targets) {
+            for (size in maxOf(1, target.words.size - 1)..target.words.size + 1) {
                 for (start in 0..words.size - size) {
                     val window = words.subList(start, start + size)
-                    if (window.joinToString(" ") == target.joinToString(" ")) return phrase
-                    if (Phonetic.key(window.joinToString("")) == targetKey && firstSoundsMatch(window, target) &&
-                        similar(window.joinToString(""), target.joinToString(""))
-                    ) return phrase
+                    val joined = window.joinToString("")
+                    if (window.joinToString(" ") == target.spaced) return target.phrase
+                    if (Phonetic.key(joined) == target.key &&
+                        Phonetic.key(window.first()).firstOrNull() == target.firstKey &&
+                        similar(joined, target.joined)
+                    ) return target.phrase
                 }
             }
         }
         return null
     }
 
-    /** The phrase must start with the same sound, so "hum" never wakes "hey vyom". */
-    private fun firstSoundsMatch(window: List<String>, target: List<String>): Boolean {
-        val a = Phonetic.key(window.first()).firstOrNull()
-        val b = Phonetic.key(target.first()).firstOrNull()
-        return a != null && a == b
-    }
+    private fun words(text: String) = CommandRouter.normalize(text).split(' ').filter { it.isNotEmpty() }
+
+    private const val TAIL_WORDS = 8
 
     /** Letters must also be close, so "suno bhai" does not wake "suno babu". */
     private fun similar(a: String, b: String): Boolean {

@@ -17,8 +17,8 @@ import java.util.Locale
  * Her voice. One shared instance for the whole app.
  *
  * Hindi text (Devanagari) is spoken with a Hindi voice and English with an English voice;
- * the user picks both in the app. In silent mode (volume at zero or phone on silent/vibrate)
- * she stays quiet: the reply is shown on screen and confirmed with a short vibration.
+ * the user picks both in the app. In silent mode (volume at zero, phone on silent/vibrate, or a
+ * call going on) she stays quiet: the reply is shown on screen and confirmed with a short vibration.
  */
 class Feedback private constructor(private val appContext: Context) : TextToSpeech.OnInitListener {
     private val audio = appContext.getSystemService(AudioManager::class.java)
@@ -70,8 +70,13 @@ class Feedback private constructor(private val appContext: Context) : TextToSpee
         tts.speak(line, TextToSpeech.QUEUE_FLUSH, null, "preview")
     }
 
+    /** Set while a call is ringing or going on: she never talks over a call. */
+    @Volatile
+    var holdSpeech = false
+
     fun isSilent(): Boolean =
-        audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 ||
+        holdSpeech ||
+            audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 ||
             audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
 
     /**

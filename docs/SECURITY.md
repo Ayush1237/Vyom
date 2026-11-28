@@ -30,3 +30,9 @@ These apply to every change.
 17. **Crisis care.** If someone sounds like they may hurt themselves, Vyom always answers with care and
     the free Tele-MANAS helpline (14416), even without the offline brain.
 18. **Camera** pictures for reading or describing are processed on the phone and deleted right after.
+19. **Payment and bank apps.** Vyom never tries to hide from the checks these apps make. She switches
+    her phone control off while one is open and on again afterwards. Switching it back on by herself
+    uses WRITE_SECURE_SETTINGS, which only the owner can grant (once, with adb); it is used for nothing
+    else. Usage access is used only to see which app is on screen while she waits, never stored.
+20. **Problem report** keeps crash locations only (no messages, contacts, audio or screen text), on the
+    phone; it leaves the phone only if the owner shares it.

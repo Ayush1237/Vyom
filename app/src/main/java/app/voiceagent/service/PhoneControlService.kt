@@ -7,21 +7,29 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import app.voiceagent.core.FeatureFlag
 import app.voiceagent.core.GlobalAction
+import app.voiceagent.core.Lang
+import app.voiceagent.core.Replies
 import app.voiceagent.core.ScrollDirection
+import app.voiceagent.core.SituationPolicy
+import app.voiceagent.output.Feedback
 import app.voiceagent.overlay.CurtainOverlay
 import app.voiceagent.overlay.NumberOverlay
 import app.voiceagent.overlay.TaskOverlay
+import app.voiceagent.safety.PaymentGuard
+import app.voiceagent.situation.SituationMonitor
 import app.voiceagent.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,26 +51,65 @@ class PhoneControlService : AccessibilityService() {
     private var volumeTrigger = false
     private var longPressFired = false
 
+    /** Whether this volume-down press is ours (decided when it goes down). */
+    private var intercepting = false
+    private var smartPause = true
+    private var paymentSafe = true
+    private var hindi = true
+
+    /** The app on screen, from window changes. */
+    @Volatile
+    private var currentPackage: String? = null
+    private var cameraApps: Set<String> = emptySet()
+
+    /** Payment, UPI and bank apps that refuse to work while phone control is on. */
+    @Volatile
+    private var sensitiveApps: Set<String> = emptySet()
+    private var steppingAside = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         taskOverlay = TaskOverlay(this)
         numberOverlay = NumberOverlay(this)
         curtainOverlay = CurtainOverlay(this)
         instance = this
+        // Back on (by herself or switched on by the user) after stepping aside for a payment app.
+        PaymentGuard.clearPaused(this)
+        cameraApps = cameraPackages()
         val settings = SettingsRepository(this)
+        scope.launch {
+            settings.paymentAdded.combine(settings.paymentRemoved) { _, _ -> Unit }.collect {
+                sensitiveApps = PaymentGuard.sensitiveApps(this@PhoneControlService)
+                // Reconnected while a payment app is still open: step aside again straight away.
+                val onScreen = rootInActiveWindow?.packageName?.toString()
+                if (paymentSafe && onScreen != null && onScreen in sensitiveApps) stepAside(onScreen)
+            }
+        }
+        scope.launch {
+            // New UPI apps get installed now and then.
+            while (true) {
+                delay(REFRESH_APPS_MS)
+                sensitiveApps = PaymentGuard.sensitiveApps(this@PhoneControlService)
+                cameraApps = cameraPackages()
+            }
+        }
         scope.launch {
             // After a restart the system reconnects this service first: bring Vyom back too.
             if (settings.flags.first()[FeatureFlag.MASTER] == true && AssistantService.instance == null) {
                 try {
                     startForegroundService(Intent(this@PhoneControlService, AssistantService::class.java))
                 } catch (e: Exception) {
-                    // Android may refuse in the background; opening the app starts it again.
+                    // Android refused in the background: one tap on this notification starts her.
+                    AssistantService.postTapToStart(this@PhoneControlService)
                 }
             }
         }
         scope.launch {
             settings.flags.collect { flags ->
                 volumeTrigger = flags[FeatureFlag.MASTER] == true && flags[FeatureFlag.VOLUME_KEY_TRIGGER] == true
+                smartPause = flags[FeatureFlag.SMART_PAUSE] != false
+                paymentSafe = flags[FeatureFlag.PAYMENT_SAFE] != false
+                hindi = flags[FeatureFlag.LANG_HINDI] != false || flags[FeatureFlag.LANG_HINGLISH] != false
             }
         }
     }
@@ -81,7 +128,51 @@ class PhoneControlService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        // The notification shade and keyboard come and go over the app; they are not "the app".
+        if (pkg != SYSTEM_UI && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) currentPackage = pkg
+        if (paymentSafe && pkg in sensitiveApps) stepAside(pkg)
+    }
+
+    /**
+     * A payment or bank app is open. Those apps refuse to work while any screen-control app is on,
+     * so Vyom hides her overlays and switches her phone control off. Voice, calls, messages and
+     * questions keep working; she switches control back on when the app is left.
+     */
+    private fun stepAside(pkg: String) {
+        if (steppingAside) return
+        steppingAside = true
+        hideTask()
+        hideNumbers()
+        curtainOverlay.hide()
+        PaymentGuard.markPaused(this, pkg)
+        val auto = PaymentGuard.canAutoResume(this) && PaymentGuard.hasUsageAccess(this)
+        val label = PaymentGuard.label(this, pkg)
+        PaymentGuard.notifyPaused(this, label, auto)
+        val feedback = Feedback.get(this)
+        val now = System.currentTimeMillis()
+        if (!auto && now - lastToldAt > TELL_AGAIN_MS) {
+            // Tell the user once in a while how to bring her back; otherwise just a short buzz.
+            lastToldAt = now
+            feedback.say(Replies.paymentPaused(if (hindi) Lang.HI else Lang.EN, label, autoResume = false))
+        } else {
+            feedback.buzz()
+        }
+        disableSelf()
+    }
+
+    private fun cameraPackages(): Set<String> = listOf(
+        Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+        Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA),
+    ).flatMap { intent ->
+        try {
+            packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }.toSet()
 
     override fun onInterrupt() = Unit
 
@@ -91,6 +182,16 @@ class PhoneControlService : AccessibilityService() {
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (!volumeTrigger || event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            // Leave the key alone where people hold it for the volume itself or to take photos.
+            val audio = getSystemService(AudioManager::class.java)
+            intercepting = !smartPause || SituationPolicy.volumeKeyTalks(
+                musicPlaying = audio.isMusicActive,
+                inCall = SituationMonitor.isCallMode(audio.mode),
+                cameraOpen = currentPackage in cameraApps,
+            )
+        }
+        if (!intercepting) return false
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (event.repeatCount == 0) longPressFired = false
@@ -294,7 +395,13 @@ class PhoneControlService : AccessibilityService() {
         node.text?.toString() ?: node.contentDescription?.toString()
 
     companion object {
+        private const val REFRESH_APPS_MS = 15 * 60_000L
+        private const val SYSTEM_UI = "com.android.systemui"
+        private const val TELL_AGAIN_MS = 10 * 60_000L
         private const val LONG_PRESS_MS = 500L
+
+        /** When she last explained how to bring her back after a payment app. */
+        private var lastToldAt = 0L
         private const val POLL_MS = 150L
         private const val MAX_NUMBERS = 60
 

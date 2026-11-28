@@ -30,6 +30,9 @@ sealed interface Command {
     data class ShowNumbers(val show: Boolean) : Command
     data class Scroll(val direction: ScrollDirection) : Command
     data object ReadScreen : Command
+
+    /** "Control chalu karo": turn phone control back on after Vyom stepped aside for a payment app. */
+    data object ResumeControl : Command
     data object ReadNotifications : Command
     data object BatteryStatus : Command
     data object TimeNow : Command

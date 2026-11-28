@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- isAccessibilityTool="true": this app's core purpose is helping blind and low-vision users.
-     Google Play allows autonomous actions only for verified accessibility tools. -->
+     Google Play allows autonomous actions only for verified accessibility tools.
+     Only window changes are received (to know which app is open): asking for every content change
+     would wake Vyom on each scroll and animation in every app and slow the phone down. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewClicked"
+    android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackSpoken"
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds|flagRequestFilterKeyEvents"
     android:canPerformGestures="true"
@@ -11,4 +13,4 @@
     android:canTakeScreenshot="true"
     android:description="@string/accessibility_description"
     android:isAccessibilityTool="true"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="150" />

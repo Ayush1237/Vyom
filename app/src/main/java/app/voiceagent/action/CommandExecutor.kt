@@ -1,6 +1,7 @@
 package app.voiceagent.action
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -30,6 +31,7 @@ import app.voiceagent.core.VolumeChange
 import app.voiceagent.core.WakeMatcher
 import app.voiceagent.memory.MemoryStore
 import app.voiceagent.output.Feedback
+import app.voiceagent.safety.PaymentGuard
 import app.voiceagent.safety.SosManager
 import app.voiceagent.service.NotificationReader
 import app.voiceagent.service.PhoneControlService
@@ -216,7 +218,29 @@ class CommandExecutor(
 
     // ---------------------------------------------------------------- actions
 
-    private suspend fun perform(command: Command, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome = when (command) {
+    /** Commands that need to see or touch the screen, so they can't run on the lock screen. */
+    private fun needsScreen(command: Command): Boolean = when (command) {
+        is Command.TypeText, is Command.TapText, is Command.TapNumber, is Command.Scroll,
+        Command.ReadScreen, is Command.OpenChat, is Command.SendFile,
+        -> true
+        is Command.ShowNumbers -> command.show
+        is Command.SendMessage -> command.viaWhatsApp
+        else -> false
+    }
+
+    private fun isLocked(): Boolean = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    /** Why phone control can't be used right now. */
+    private fun noControl(lang: Lang): String =
+        if (PaymentGuard.paused.value != null) Replies.controlPaused(lang) else Replies.needPhoneControl(lang)
+
+    private suspend fun perform(command: Command, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome {
+        // Say so plainly instead of failing quietly behind the lock screen.
+        if (needsScreen(command) && isLocked()) return Outcome(false, Replies.unlockFirst(lang))
+        return performNow(command, lang, flags)
+    }
+
+    private suspend fun performNow(command: Command, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome = when (command) {
         is Command.OpenApp -> openApp(command.appName, lang)
         is Command.Global -> withControl(lang) { it.global(command.action) }
         is Command.Call -> call(command.contact, lang)
@@ -226,7 +250,7 @@ class CommandExecutor(
         is Command.TypeText -> {
             val control = PhoneControlService.instance
             when {
-                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control == null -> Outcome(false, noControl(lang))
                 control.typeText(command.text) -> Outcome(true, Replies.typed(lang))
                 else -> Outcome(false, Replies.cannotType(lang))
             }
@@ -239,7 +263,7 @@ class CommandExecutor(
         is Command.TapText -> {
             val control = PhoneControlService.instance
             when {
-                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control == null -> Outcome(false, noControl(lang))
                 control.tapText(command.text) -> Outcome(true, null)
                 else -> Outcome(false, Replies.notOnScreen(lang, command.text))
             }
@@ -247,7 +271,7 @@ class CommandExecutor(
         is Command.TapNumber -> {
             val control = PhoneControlService.instance
             when {
-                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control == null -> Outcome(false, noControl(lang))
                 !control.hasNumbers() -> Outcome(false, Replies.showNumbersFirst(lang))
                 control.tapNumber(command.number) -> Outcome(true, Replies.tapped(lang, command.number))
                 else -> Outcome(false, Replies.couldNotDoThat(lang))
@@ -293,7 +317,7 @@ class CommandExecutor(
             val control = PhoneControlService.instance
             when {
                 flags[FeatureFlag.SCREEN_CURTAIN] == false -> Outcome(false, Replies.featureOff(lang, FeatureFlag.SCREEN_CURTAIN.title))
-                control == null -> Outcome(false, Replies.needPhoneControl(lang))
+                control == null -> Outcome(false, noControl(lang))
                 control.curtain(command.on) -> Outcome(true, Replies.curtain(lang, command.on))
                 else -> Outcome(false, Replies.couldNotDoThat(lang))
             }
@@ -309,8 +333,20 @@ class CommandExecutor(
             startSafely(CameraActivity.intent(context, CameraActivity.MODE_SCENE, lang)) -> Outcome(true, null)
             else -> Outcome(false, Replies.couldNotDoThat(lang))
         }
+        Command.ResumeControl -> resumeControl(lang)
         is Command.Task -> Outcome(false, Replies.couldNotDoThat(lang))
         is Command.AskBrain -> Outcome(false, Replies.couldNotDoThat(lang))
+    }
+
+    private suspend fun resumeControl(lang: Lang): Outcome {
+        if (PhoneControlService.instance != null) return Outcome(true, Replies.controlAlreadyOn(lang))
+        val onScreen = PaymentGuard.foregroundApp(context)
+        if (onScreen != null && onScreen in PaymentGuard.sensitiveApps(context)) return Outcome(false, Replies.stillInPaymentApp(lang))
+        return when {
+            PaymentGuard.resume(context) -> Outcome(true, Replies.controlResumed(lang))
+            PaymentGuard.openControlSettings(context) -> Outcome(true, Replies.controlOpenSettings(lang))
+            else -> Outcome(false, Replies.couldNotDoThat(lang))
+        }
     }
 
     private suspend fun sos(start: Boolean, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome {
@@ -326,19 +362,19 @@ class CommandExecutor(
     }
 
     private fun withControl(lang: Lang, block: (PhoneControlService) -> Boolean): Outcome {
-        val service = PhoneControlService.instance ?: return Outcome(false, Replies.needPhoneControl(lang))
+        val service = PhoneControlService.instance ?: return Outcome(false, noControl(lang))
         return if (block(service)) Outcome(true, null) else Outcome(false, Replies.couldNotDoThat(lang))
     }
 
     private fun readScreen(lang: Lang): Outcome {
-        val service = PhoneControlService.instance ?: return Outcome(false, Replies.needPhoneControl(lang))
+        val service = PhoneControlService.instance ?: return Outcome(false, noControl(lang))
         val text = service.readScreen()
         return if (text.isBlank()) Outcome(false, Replies.nothingToRead(lang)) else Outcome(true, text)
     }
 
     private fun showNumbers(show: Boolean, lang: Lang, flags: Map<FeatureFlag, Boolean>): Outcome {
         if (flags[FeatureFlag.NUMBER_OVERLAY] == false) return Outcome(false, Replies.featureOff(lang, FeatureFlag.NUMBER_OVERLAY.title))
-        val control = PhoneControlService.instance ?: return Outcome(false, Replies.needPhoneControl(lang))
+        val control = PhoneControlService.instance ?: return Outcome(false, noControl(lang))
         if (!show) {
             control.hideNumbers()
             return Outcome(true, Replies.numbersHidden(lang))
@@ -417,7 +453,7 @@ class CommandExecutor(
         if (contact == null) return problem!!
         if (command.viaWhatsApp) {
             if (whatsApp.packageName() == null) return Outcome(false, Replies.whatsAppMissing(lang))
-            if (PhoneControlService.instance == null) return Outcome(false, Replies.needPhoneControl(lang))
+            if (PhoneControlService.instance == null) return Outcome(false, noControl(lang))
             return if (whatsApp.sendText(contact, command.text)) {
                 Outcome(true, Replies.messageSent(lang, contact.name))
             } else {
@@ -436,7 +472,7 @@ class CommandExecutor(
         val (contact, problem) = findContact(command.contact, lang)
         if (contact == null) return problem!!
         if (whatsApp.packageName() == null) return Outcome(false, Replies.whatsAppMissing(lang))
-        if (PhoneControlService.instance == null) return Outcome(false, Replies.needPhoneControl(lang))
+        if (PhoneControlService.instance == null) return Outcome(false, noControl(lang))
         if (!files.hasAccess()) {
             startSafely(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
             return Outcome(false, Replies.needFileAccess(lang))

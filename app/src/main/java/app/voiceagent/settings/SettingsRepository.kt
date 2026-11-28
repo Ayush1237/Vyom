@@ -45,6 +45,24 @@ class SettingsRepository(context: Context) {
         prefs[SOS_CONTACTS].orEmpty().mapNotNull { TrustedContact.parse(it) }.sortedBy { it.name }
     }
 
+    /** Apps the owner added to, or removed from, the "step aside for" list (package names). */
+    val paymentAdded: Flow<Set<String>> = store.data.map { it[PAYMENT_ADDED].orEmpty() }
+    val paymentRemoved: Flow<Set<String>> = store.data.map { it[PAYMENT_REMOVED].orEmpty() }
+
+    suspend fun addPaymentApp(pkg: String) {
+        store.edit {
+            it[PAYMENT_ADDED] = it[PAYMENT_ADDED].orEmpty() + pkg
+            it[PAYMENT_REMOVED] = it[PAYMENT_REMOVED].orEmpty() - pkg
+        }
+    }
+
+    suspend fun removePaymentApp(pkg: String) {
+        store.edit {
+            it[PAYMENT_ADDED] = it[PAYMENT_ADDED].orEmpty() - pkg
+            it[PAYMENT_REMOVED] = it[PAYMENT_REMOVED].orEmpty() + pkg
+        }
+    }
+
     suspend fun setWakePhrases(phrases: List<String>) {
         store.edit { it[WAKE_PHRASES] = phrases.map { p -> p.trim().lowercase() }.filter { p -> p.isNotEmpty() }.toSet() }
     }
@@ -77,6 +95,8 @@ class SettingsRepository(context: Context) {
         val WAKE_PHRASES = stringSetPreferencesKey("wake_phrases")
         val SOS_PHRASES = stringSetPreferencesKey("sos_phrases")
         val SOS_CONTACTS = stringSetPreferencesKey("sos_contacts")
+        val PAYMENT_ADDED = stringSetPreferencesKey("payment_added")
+        val PAYMENT_REMOVED = stringSetPreferencesKey("payment_removed")
     }
 }
 

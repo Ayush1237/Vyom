@@ -2,6 +2,8 @@ package app.voiceagent
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -11,6 +13,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -32,6 +35,7 @@ import app.voiceagent.core.FeatureFlag
 import app.voiceagent.core.WakeMatcher
 import app.voiceagent.memory.MemoryStore
 import app.voiceagent.output.Feedback
+import app.voiceagent.safety.PaymentGuard
 import app.voiceagent.service.AssistantService
 import app.voiceagent.service.NotificationReader
 import app.voiceagent.service.PhoneControlService
@@ -39,6 +43,7 @@ import app.voiceagent.settings.OwnerLock
 import app.voiceagent.settings.SettingsRepository
 import app.voiceagent.settings.TrustedContact
 import app.voiceagent.status.VoiceStatus
+import app.voiceagent.ui.AppChoice
 import app.voiceagent.ui.AppRoot
 import app.voiceagent.ui.SetupItem
 import app.voiceagent.ui.TAB_BRAIN
@@ -67,6 +72,8 @@ class MainActivity : ComponentActivity(), UiActions {
     private var resumeTick by mutableIntStateOf(0)
     private var passkeySet by mutableStateOf(false)
     private var unlocked by mutableStateOf(false)
+    private var paymentApps by mutableStateOf(emptyList<AppChoice>())
+    private var otherApps by mutableStateOf(emptyList<AppChoice>())
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -98,6 +105,10 @@ class MainActivity : ComponentActivity(), UiActions {
         lifecycleScope.launch {
             settings.voiceName.combine(settings.hindiVoiceName) { en, hi -> en to hi }
                 .collect { (en, hi) -> feedback.useVoices(en, hi) }
+        }
+        // The payment apps list follows the owner's changes.
+        lifecycleScope.launch {
+            settings.paymentAdded.combine(settings.paymentRemoved) { _, _ -> Unit }.collect { refreshPaymentApps() }
         }
         // If the switch was left on, make sure the service is running.
         lifecycleScope.launch {
@@ -143,11 +154,15 @@ class MainActivity : ComponentActivity(), UiActions {
                         wake = wakeModels.state()
                         if (wake == WakeModelState.Ready && before != WakeModelState.Ready) AssistantService.instance?.refreshWake()
                         val busy = brain is ModelState.Downloading || wake is WakeModelState.Downloading
-                        delay(if (busy) 1000 else 3000)
+                        val settled = brain == ModelState.Ready && wake == WakeModelState.Ready
+                        delay(if (busy) 1000 else if (settled) 10_000 else 3000)
                     }
                 }
 
                 val tick = resumeTick
+                val usageAccess = remember(tick) { PaymentGuard.hasUsageAccess(this@MainActivity) }
+                val autoResume = remember(tick) { PaymentGuard.canAutoResume(this@MainActivity) }
+                val hasReport = remember(tick) { CrashLog.read(this@MainActivity).isNotBlank() }
                 val brainReady = brain == ModelState.Ready
                 val wakeReady = wake == WakeModelState.Ready
                 val setup = remember(tick, flags, brainReady, wakeReady, voices.size, sosContacts.size, passkeySet) {
@@ -174,6 +189,11 @@ class MainActivity : ComponentActivity(), UiActions {
                         memories = memories,
                         passkeySet = passkeySet,
                         unlocked = unlocked,
+                        paymentApps = paymentApps,
+                        otherApps = otherApps,
+                        usageAccess = usageAccess,
+                        autoResumeGranted = autoResume,
+                        hasProblemReport = hasReport,
                     ),
                     actions = this,
                 )
@@ -184,6 +204,14 @@ class MainActivity : ComponentActivity(), UiActions {
     override fun onResume() {
         super.onResume()
         resumeTick++
+        // Opening Vyom means the payment app was left: bring phone control back.
+        if (PaymentGuard.paused.value != null && PhoneControlService.instance == null) PaymentGuard.resume(this)
+        lifecycleScope.launch { refreshPaymentApps() }
+    }
+
+    private suspend fun refreshPaymentApps() {
+        val apps = PaymentGuard.sensitiveApps(applicationContext)
+        paymentApps = PaymentGuard.installed(applicationContext, apps).map { (pkg, label) -> AppChoice(pkg, label) }
     }
 
     override fun onStop() {
@@ -363,6 +391,52 @@ class MainActivity : ComponentActivity(), UiActions {
     override fun forgetMemory(fact: String) = memory.remove(fact)
 
     override fun forgetAllMemories() = memory.clear()
+
+    override fun addPaymentApp(pkg: String) {
+        lifecycleScope.launch { settings.addPaymentApp(pkg) }
+    }
+
+    override fun removePaymentApp(pkg: String) {
+        lifecycleScope.launch { settings.removePaymentApp(pkg) }
+    }
+
+    override fun loadOtherApps() {
+        lifecycleScope.launch {
+            val listed = paymentApps.map { it.pkg }.toSet()
+            otherApps = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                    .map { AppChoice(it.activityInfo.packageName, it.loadLabel(packageManager).toString()) }
+                    .filter { it.pkg != packageName && it.pkg !in listed }
+                    .distinctBy { it.pkg }
+                    .sortedBy { it.label.lowercase() }
+            }
+        }
+    }
+
+    override fun openUsageAccess() = open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+
+    override fun copyAdbCommand() {
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("adb command", PaymentGuard.ADB_COMMAND))
+        Toast.makeText(this, "Command copied", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun openVyomShortcut() {
+        if (!PaymentGuard.openControlSettings(this)) open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    override fun shareProblemReport() {
+        try {
+            startActivity(CrashLog.shareIntent(this))
+        } catch (e: Exception) {
+            Toast.makeText(this, "No app to share with", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun clearProblemReport() {
+        CrashLog.clear(this)
+        resumeTick++
+    }
 
     // ---------------------------------------------------------------- helpers
 

@@ -48,13 +48,33 @@ class VoiceLoop(
     private val listener = Listener(context.applicationContext, this)
 
     private var followUp = false
+
+    /** Set when a call or an alarm cut her off, so she doesn't start listening again by herself. */
+    @Volatile
+    private var interrupted = false
+
+    /** False while she should not start a follow-up turn by herself (e.g. during a call). */
+    var followUpAllowed: () -> Boolean = { true }
     private var humanListening = true
     private var lastPrepared: GuessKind? = null
     private var hindiUnavailable = false
     private var lastLang = Lang.EN
     private var work: Job? = null
 
-    fun listenNow() = startListening(followUp = false)
+    fun listenNow() {
+        interrupted = false
+        startListening(followUp = false)
+    }
+
+    /** A call rang or an alarm went off: stop talking and listening at once. Work in progress carries on. */
+    fun pauseForInterruption() {
+        interrupted = true
+        feedback.stop()
+        if (VoiceStatus.state.value == VoiceState.LISTENING) {
+            listener.cancel()
+            VoiceStatus.state.value = VoiceState.IDLE
+        }
+    }
 
     private fun startListening(followUp: Boolean) {
         this.followUp = followUp
@@ -103,7 +123,11 @@ class VoiceLoop(
             executor.handle(text)
             VoiceStatus.state.value = VoiceState.SPEAKING
             feedback.awaitSilence()
-            if (humanListening) startListening(followUp = true) else VoiceStatus.state.value = VoiceState.IDLE
+            if (humanListening && !interrupted && followUpAllowed()) {
+                startListening(followUp = true)
+            } else {
+                VoiceStatus.state.value = VoiceState.IDLE
+            }
         }
     }
 

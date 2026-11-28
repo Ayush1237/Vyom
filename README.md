@@ -5,7 +5,7 @@ low-vision users, later for everyone. Target phone: iQOO Neo 10R (12 GB / 256 GB
 
 ## Status
 
-**Version 0.4.0.** Say **"Hey Vyom"** (or your own wake words), hold volume-down, or tap the orb, and
+**Version 0.4.1.** Say **"Hey Vyom"** (or your own wake words), hold volume-down, or tap the orb, and
 speak in Hindi, Hinglish or English.
 
 - **Wake word:** "Hey Vyom" works hands-free, offline, with the screen off and the phone across the room.
@@ -22,6 +22,9 @@ speak in Hindi, Hinglish or English.
   support, and a helpline (Tele-MANAS 14416) whenever someone sounds in crisis.
 - **Screen curtain:** "parda lagao" blacks out the screen so nobody nearby can read it.
 - Reads notifications aloud. Silent mode when the phone is muted.
+- **Works around other apps by herself:** steps aside in payment and bank apps, rests during calls and
+  recordings, pauses music while talking, leaves the volume key alone for music, calls and the camera,
+  rests on low battery, and asks you to unlock instead of failing.
 - Every feature has a switch in Settings (see `docs/FEATURE_FLAGS.md`).
 
 Coming soon: Shizuku power mode, in-app updates, currency notes, voice unlock, someone-watching alert,
@@ -38,6 +41,9 @@ core tests run, the APK is built, and it is published as the **latest** release.
 3. App info → ⋮ → **Allow restricted settings**, then Settings → Accessibility → Vyom → On.
 4. Open Vyom, turn on the switch and follow the setup list on the Home screen (permissions,
    battery, wake word, offline brain, owner passkey, trusted people for SOS).
+5. Optional, so Vyom comes back by herself after payment apps: Safety › Payment and bank apps ›
+   allow Usage access, then once from a computer with USB debugging on:
+   `adb shell pm grant app.voiceagent android.permission.WRITE_SECURE_SETTINGS`
 
 To build locally instead: open the folder in Android Studio and press Run, or run
 `./gradlew :core:test :app:assembleDebug`.
@@ -48,11 +54,13 @@ To build locally instead: open the folder in Android Studio and press Run, or ru
 core/   Pure Kotlin, no Android, unit-tested: CommandRouter (English/Hinglish/Hindi → command),
         Transliterator (Devanagari → Hinglish), Phonetic (sound-alike names), WakeMatcher (wake and
         SOS phrases), Care (crisis words), TaskSplitter (multi-step tasks), IntentPredictor,
-        Lang + Replies (English/Hindi replies), FeatureFlag.
+        Lang + Replies (English/Hindi replies), FeatureFlag, Situation (when to step aside, which
+        apps are payment apps).
 app/    Android app: ui (tabs, orb, theme), voice (VoiceLoop), audio (Listener), wake (wake word),
         action (CommandExecutor), brain (on-device LLM, model download, planner), camera (text
         reading, scene description), safety (SOS), memory (companion memory), skills (contacts,
-        files, WhatsApp), settings (switches, owner passkey), service (assistant, phone control,
+        files, WhatsApp), situation (calls, recordings, battery), settings (switches, owner
+        passkey), service (assistant, phone control,
         notifications, Quick Settings tile), overlay (task orb, numbers, screen curtain), output.
 docs/   ARCHITECTURE, FEATURE_FLAGS, ROADMAP, SECURITY.
 ```
