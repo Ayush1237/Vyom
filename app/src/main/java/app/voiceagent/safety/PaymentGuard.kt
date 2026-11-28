@@ -42,6 +42,8 @@ object PaymentGuard {
     private const val KEY_PACKAGE = "paused_package"
     private const val CHANNEL = "vyom_paused"
     private const val NOTICE_ID = 7
+    /** Opens one service's page in Accessibility settings; Android lets an app open its own. */
+    private const val ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
     const val ADB_COMMAND = "adb shell pm grant app.voiceagent android.permission.WRITE_SECURE_SETTINGS"
 
     private val _paused = MutableStateFlow<String?>(null)
@@ -143,7 +145,7 @@ object PaymentGuard {
     /** Opens Vyom's own page in Accessibility settings (to switch her on, or set the volume-key shortcut). */
     fun openControlSettings(context: Context): Boolean {
         val details = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS)
+            Intent(ACCESSIBILITY_DETAILS)
                 .putExtra(Intent.EXTRA_COMPONENT_NAME, component(context).flattenToString())
         } else {
             null
@@ -166,7 +168,7 @@ object PaymentGuard {
         val tap = if (autoResume) {
             Intent(context, MainActivity::class.java)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS).putExtra(Intent.EXTRA_COMPONENT_NAME, component(context).flattenToString())
+            Intent(ACCESSIBILITY_DETAILS).putExtra(Intent.EXTRA_COMPONENT_NAME, component(context).flattenToString())
         } else {
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         }
