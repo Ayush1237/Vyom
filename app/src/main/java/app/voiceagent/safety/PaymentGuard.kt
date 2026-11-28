@@ -165,13 +165,8 @@ object PaymentGuard {
     fun notifyPaused(context: Context, appLabel: String, autoResume: Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Vyom paused for payment apps", NotificationManager.IMPORTANCE_LOW))
-        val tap = if (autoResume) {
-            Intent(context, MainActivity::class.java)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(ACCESSIBILITY_DETAILS).putExtra(Intent.EXTRA_COMPONENT_NAME, component(context).flattenToString())
-        } else {
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        }
+        // The general Accessibility page always opens from a notification; Vyom is listed there.
+        val tap = if (autoResume) Intent(context, MainActivity::class.java) else Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         val pending = PendingIntent.getActivity(context, 3, tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = if (autoResume) "She will come back when you leave $appLabel." else "When you're done, tap here and switch Vyom on, or hold both volume keys."
         val notice = NotificationCompat.Builder(context, CHANNEL)
